@@ -1,0 +1,137 @@
+/* ==========================================================================
+   ACM Teams Manager — Design System Tokens (Linear / Notion Clean Light Theme)
+   Astra 开发前端时必须直接将本文件引入 web/src/styles/tokens.css，严禁随意篡改色值
+   ========================================================================== */
+
+:root {
+  /* 1. Surfaces & Backgrounds (清爽低噪点浅色层级) */
+  --bg-app: #F7F8FA;            /* 全局底层与侧边栏背景 */
+  --bg-sidebar: #F4F5F8;        /* 左侧导航栏背景 */
+  --bg-surface: #FFFFFF;        /* 主内容区卡片、表格、弹窗纯白底色 */
+  --bg-subtle: #F8F9FB;         /* 表头、次级分组块、外链填报模块底色 */
+  --bg-hover: #EFF2F7;          /* 行悬浮、导航项悬浮底色 */
+  --bg-active: #E7ECF6;         /* 导航选中态底色 */
+  --bg-overlay: rgba(15, 23, 42, 0.36); /* 抽屉与模态框遮罩 */
+
+  /* 2. Borders & Dividers (1px 精细分割线) */
+  --border-subtle: #ECEEF3;     /* 表格行分割线 */
+  --border-default: #E2E6EE;    /* 卡片、输入框默认边框 */
+  --border-strong: #CBD2E0;     /* 悬浮强调边框、虚线上传框边框 */
+  --border-focus: #3B5BDB;      /* 焦点态边框 */
+
+  /* 3. Typography Colors */
+  --text-primary: #111827;      /* 主标题、核心正文、金额数字 */
+  --text-secondary: #4B5563;    /* 次要说明、表格常规列文本 */
+  --text-muted: #8490A3;        /* 辅助提示、占位符、表头微大写标签 */
+  --text-on-brand: #FFFFFF;     /* 主色按钮文字 */
+
+  /* 4. Brand Accent (克制深邃的学术靛蓝 Academic Indigo) */
+  --brand-50: #EEF2FF;
+  --brand-100: #DBE4FF;
+  --brand-200: #BAC8FF;
+  --brand-500: #4C6EF5;
+  --brand-600: #3B5BDB;         /* 主按钮、核心高亮、激活指示条 */
+  --brand-700: #364FC7;         /* 主按钮 Hover */
+
+  /* 5. Semantic Status Colors (审核流转与校验提示) */
+  --success-bg: #ECFDF5;
+  --success-border: #A7F3D0;
+  --success-text: #047857;
+  --success-dot: #10B981;
+
+  --warning-bg: #FFFBEB;
+  --warning-border: #FDE68A;
+  --warning-text: #B45309;
+  --warning-dot: #F59E0B;
+
+  --danger-bg: #FEF2F2;
+  --danger-border: #FECACA;
+  --danger-text: #B91C1C;
+  --danger-dot: #EF4444;
+
+  --info-bg: #EFF6FF;
+  --info-border: #BFDBFE;
+  --info-text: #1D4ED8;
+  --info-dot: #3B82F6;
+
+  --neutral-bg: #F3F4F6;
+  --neutral-border: #E5E7EB;
+  --neutral-text: #4B5563;
+
+  /* 6. ICPC Medal & Contest Level Tokens (专属竞赛荣誉与级别徽章色) */
+  --medal-gold-bg: #FEFCE8;
+  --medal-gold-border: #FDE047;
+  --medal-gold-text: #854D0E;
+  --medal-gold-icon: #EAB308;
+
+  --medal-silver-bg: #F8FAFC;
+  --medal-silver-border: #CBD5E1;
+  --medal-silver-text: #334155;
+  --medal-silver-icon: #64748B;
+
+  --medal-bronze-bg: #FFF7ED;
+  --medal-bronze-border: #FDBA74;
+  --medal-bronze-text: #9A3412;
+  --medal-bronze-icon: #EA580C;
+
+  --level-national-bg: #EEF2FF;
+  --level-national-border: #C7D2FE;
+  --level-national-text: #3730A3;
+
+  --level-provincial-bg: #F0FDF4;
+  --level-provincial-border: #BBF7D0;
+  --level-provincial-text: #166534;
+
+  /* 7. Typography & Sizing */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --text-xs: 12px;
+  --text-sm: 13px;              /* 高密度工作台默认正文字号 */
+  --text-base: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 24px;
+
+  /* 8. Radii & Shadows (扁平克制，拒绝浮夸投影) */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 9999px;
+
+  --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.04);
+  --shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.06), 0 1px 2px rgba(16, 24, 40, 0.04);
+  --shadow-md: 0 4px 12px rgba(16, 24, 40, 0.08), 0 1px 3px rgba(16, 24, 40, 0.04);
+  --shadow-drawer: -8px 0 28px rgba(15, 23, 42, 0.10);
+  --focus-ring: 0 0 0 3px rgba(59, 91, 219, 0.14);
+
+  /* 9. Layout Dimensions */
+  --sidebar-width: 244px;
+  --topbar-height: 52px;
+}
+
+/* 基础排版与等宽数字对齐（财务金额、学号、身份证号必须对齐） */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--text-primary);
+  background-color: var(--bg-app);
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
