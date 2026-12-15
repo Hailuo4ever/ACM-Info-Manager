@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <defs>
+    <path id="balloon" d="M-1.2 7C-4 6-7 1-7-2a7 7 0 0 1 14 0c0 3-3 8-5.8 9L2 9h-4Z"/>
+  </defs>
+  <g fill="none" stroke-width="1.6" stroke-linecap="round">
+    <path d="M9 23q2 5 7 8" stroke="#4c82c3"/>
+    <path d="M16 16v15" stroke="#fdba11"/>
+    <path d="M23 23q-2 5-7 8" stroke="#b22d1b"/>
+  </g>
+  <use href="#balloon" fill="#4c82c3" transform="translate(7.5 16) rotate(-20)"/>
+  <use href="#balloon" fill="#b22d1b" transform="translate(24.5 16) rotate(20)"/>
+  <use href="#balloon" fill="#fdba11" transform="translate(16 9)"/>
+</svg>

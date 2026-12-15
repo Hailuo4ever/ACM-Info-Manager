@@ -1,0 +1,14 @@
+.git
+**/node_modules
+**/dist
+data
+bak
+ref
+.venv
+services
+**/__pycache__
+.env*
+*.sqlite*
+test-results
+playwright-report
+*.log

@@ -5,9 +5,16 @@ node_modules/
 dist/
 build/
 *.tsbuildinfo
+test-results/
+playwright-report/
 
 # Runtime persistent data & backups
 data/
+bak/
+ref/
+.venv/
+__pycache__/
+.pytest_cache/
 data_backups/
 *.sqlite
 *.sqlite-shm

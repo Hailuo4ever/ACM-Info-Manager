@@ -1,0 +1,236 @@
+.settings {
+  display: grid;
+  grid-template-columns: minmax(330px, 39%) minmax(0, 1fr);
+}
+.settings-title,
+.my-account,
+.settings-heading,
+.account-actions,
+.backup-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.settings-title,
+.my-account {
+  min-height: 108px;
+  padding-inline: var(--space);
+  border-bottom: 1px solid var(--copy);
+}
+.settings-title {
+  justify-content: space-between;
+  color: var(--paper);
+  background: var(--ink);
+  overflow: hidden;
+}
+.settings-sliders {
+  display: flex;
+  gap: clamp(26px, 3vw, 42px);
+  margin-right: 6%;
+  align-self: stretch;
+  transform: rotate(20deg) scaleY(1.6);
+}
+.settings-sliders i {
+  position: relative;
+  width: 2px;
+  background: var(--paper);
+}
+.settings-sliders i::before {
+  content: '';
+  position: absolute;
+  top: 48%;
+  left: 50%;
+  width: clamp(22px, 2.2vw, 32px);
+  aspect-ratio: 1;
+  background: var(--balloon-blue);
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  transform: translate(-50%, -50%) scaleY(0.625);
+}
+.settings-sliders i:nth-child(2)::before {
+  top: 65%;
+  background: var(--gold);
+}
+.settings-sliders i:last-child::before {
+  top: 35%;
+  background: var(--red);
+}
+.my-account {
+  padding-block: 16px;
+}
+.my-account > .anticon {
+  padding: 10px;
+  font-size: 22px;
+  border: 1px solid var(--copy);
+  background: var(--gold);
+  color: var(--ink);
+}
+.my-account strong,
+.account-name strong {
+  display: block;
+  font: 700 17px/1.35 var(--display);
+  overflow-wrap: anywhere;
+}
+.my-account strong {
+  font-size: 21px;
+}
+.my-account .ant-btn {
+  margin-left: auto;
+}
+.settings small {
+  font-size: 13px;
+}
+.settings-heading {
+  min-height: 40px;
+  gap: 6px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+.settings-heading h2 {
+  margin: 0 auto 0 0;
+  font-size: 22px;
+}
+.invoice-settings,
+.account-settings {
+  min-width: 0;
+  padding: var(--space);
+}
+.invoice-fields {
+  display: grid;
+  gap: 18px;
+}
+.invoice-fields label {
+  display: grid;
+  gap: 7px;
+  font-weight: 600;
+}
+.invoice-fields .ant-input {
+  font-weight: 400;
+  font-size: 16px;
+  height: 44px;
+}
+.invoice-settings > :last-child {
+  margin: 14px 0 0;
+}
+.personal-settings .invoice-settings {
+  grid-column: 1/-1;
+}
+.personal-settings .invoice-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.account-settings {
+  border-left: 1px solid var(--copy);
+}
+.account-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.account-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 25% minmax(138px, auto);
+  align-items: center;
+  gap: 10px;
+  padding-block: 13px;
+  border-top: 1px solid var(--line);
+}
+.account-list li:last-child {
+  padding-bottom: 0;
+}
+.account-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.account-state::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+}
+.account-state.disabled {
+  color: var(--muted);
+}
+.settings .account-state.disabled::before {
+  background: var(--line);
+}
+.account-actions {
+  justify-content: flex-end;
+  gap: 4px;
+}
+.account-actions .ant-btn {
+  padding-inline: 10px;
+  gap: 6px;
+}
+.account-actions .muted {
+  font-size: 13px;
+  padding-right: 10px;
+}
+.backup-status {
+  grid-column: 1/-1;
+  border-top: 1px solid var(--copy);
+  padding: 18px var(--space);
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--muted);
+  background: var(--tint);
+}
+.backup-status .anticon,
+.backup-status strong {
+  color: var(--copy);
+  font-size: 15px;
+}
+.backup-status .anticon {
+  font-size: 20px;
+}
+.backup-status span:last-child {
+  margin-left: auto;
+}
+@media (max-width: 800px) {
+  .settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-title,
+  .my-account {
+    min-height: 80px;
+  }
+  .settings-heading {
+    margin-bottom: 14px;
+  }
+  .settings-heading h2 {
+    font-size: 20px;
+  }
+  .account-settings {
+    border-left: none;
+    border-top: 1px solid var(--copy);
+  }
+  .invoice-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 580px) {
+  .settings .invoice-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .account-list li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+  .account-state {
+    grid-column: 1;
+  }
+  .account-actions {
+    grid-column: 2;
+    grid-row: 1/3;
+  }
+  .backup-status {
+    gap: 6px 10px;
+  }
+  .backup-status span:last-child {
+    width: 100%;
+    padding-left: 30px;
+  }
+}

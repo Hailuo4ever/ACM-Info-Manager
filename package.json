@@ -1,0 +1,30 @@
+{
+  "name": "acm-club",
+  "repository": "https://github.com/Hailuo4ever/ACM_Teams_Manager",
+  "icpNumber": "津ICP备2022001522号-1",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.28.2",
+  "engines": {
+    "node": ">=24.10"
+  },
+  "scripts": {
+    "dev": "concurrently -k \"node --env-file-if-exists=.env --watch --import tsx apps/server/src/start.ts\" \"vite apps/web\"",
+    "start": "node --env-file-if-exists=.env --import tsx apps/server/src/start.ts",
+    "build": "tsc --noEmit && vite build apps/web",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --dir apps/server/tests",
+    "e2e": "playwright test",
+    "restore": "node --env-file-if-exists=.env --import tsx apps/server/src/restore.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.58.0",
+    "@types/node": "^24.0.0",
+    "concurrently": "^9.2.1",
+    "typescript": "~5.9.3",
+    "tsx": "^4.21.0",
+    "vitest": "^4.0.16",
+    "vite": "^7.3.1",
+    "prettier": "^3.7.4"
+  }
+}
