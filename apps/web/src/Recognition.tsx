@@ -10,11 +10,39 @@ import {
   type Invoice,
   type InvoiceField,
   type InvoicePreview,
+  type Payment,
   type Job,
 } from '@club/shared'
 import { api, perform, post } from './api'
 import { Editor } from './admin-ui'
 import { Field, State } from './ui'
+
+export function PaymentDetails({ file }: { file: string }) {
+  const preview = useQuery({
+    queryKey: ['payment', file],
+    queryFn: () => api<{ payment: Payment | null }>(`admin/files/${file}/payment`),
+    staleTime: 'static',
+  })
+  const payment = preview.data?.payment
+  if (preview.isFetching) return <small role="status">正在读取支付截图…</small>
+  if (preview.isError)
+    return (
+      <Button type="link" size="small" onClick={() => preview.refetch()}>
+        重试识别支付截图
+      </Button>
+    )
+  if (!payment) return null
+  return (
+    <div className="payment-detail" role="status">
+      <span>
+        实付 <strong>{yuan(payment.cents)}</strong>
+      </span>
+      {payment.channel && <span>{payment.channel}</span>}
+      {payment.merchant && <span>{payment.merchant}</span>}
+      {payment.paidAt && <time>{payment.paidAt}</time>}
+    </div>
+  )
+}
 
 export function estimate(jobs: Job[]) {
   let amount = 0,

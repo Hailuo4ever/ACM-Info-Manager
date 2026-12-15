@@ -1,5 +1,17 @@
-import { useDeferredValue, type ReactNode } from 'react'
+import { useDeferredValue, useEffect, type ReactNode } from 'react'
 import { Form, Input, Spin } from 'antd'
+
+export function useLeaveWarning(active: boolean) {
+  useEffect(() => {
+    if (!active) return
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [active])
+}
 
 export function PageLoading() {
   return <Spin fullscreen delay={150} />

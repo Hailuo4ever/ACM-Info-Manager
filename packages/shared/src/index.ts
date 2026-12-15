@@ -118,6 +118,12 @@ export type Entry = Pick<
 export const attachment = z.object({ id: label, name: label, kind: z.enum(['发票', '凭证', '证书']) })
 export type Material = z.infer<typeof attachment>
 export type Attachment = Pick<Material, 'id' | 'name'>
+export type Payment = {
+  cents: number
+  channel?: '微信支付' | '支付宝'
+  merchant?: string
+  paidAt?: string
+}
 export const request = z.object({
   team: id,
   submitter: id.nullable(),

@@ -7,6 +7,7 @@ import { FilePreview } from './FilePreview'
 
 type Kind = Material['kind']
 type Failure = { file: File; kind: Kind; error: string }
+export const materialKinds = (award: boolean): Kind[] => (award ? ['证书'] : ['发票', '凭证'])
 export function MaterialPicker({
   files,
   change,
@@ -16,6 +17,7 @@ export function MaterialPicker({
   endpoint,
   batch,
   award,
+  missing = [],
 }: {
   files: Material[]
   change: Dispatch<SetStateAction<Material[]>>
@@ -25,10 +27,24 @@ export function MaterialPicker({
   endpoint: string
   batch: string
   award: boolean
+  missing?: Kind[]
 }) {
   const [active, setActive] = useState<{ kind: Kind; name: string; index: number; total: number }>()
   const [errors, setErrors] = useState<Failure[]>([])
   const [drag, highlight] = useState<Kind>()
+  const [removed, setRemoved] = useState<{ file: Material; index: number }[]>([])
+  const latest = removed.at(-1)
+  function remove(file: Material) {
+    const index = files.findIndex((f) => f.id === file.id)
+    setRemoved((old) => [...old, { file, index }])
+    change((old) => old.filter((f) => f.id !== file.id))
+  }
+  function undo() {
+    if (!latest) return
+    const { file, index } = latest
+    change((old) => old.toSpliced(index, 0, file))
+    setRemoved((old) => old.slice(0, -1))
+  }
   function showErrors(next: Failure[]) {
     setErrors(next)
     onFailure(next.length > 0)
@@ -60,14 +76,19 @@ export function MaterialPicker({
   }
   return (
     <div className={award ? 'certificate-picker' : 'materials'}>
-      {(award ? (['证书'] as const) : (['发票', '凭证'] as const)).map((kind) => {
+      {materialKinds(award).map((kind) => {
         const added = files.filter((f) => f.kind === kind)
         const other = kind === '发票' ? '凭证' : '发票'
+        const invalid = missing.includes(kind)
         return (
           <section key={kind}>
             <div className="material-header">
               <strong>{kind}</strong>
-              <span>{added.length ? `已添加 ${added.length} 份` : '待添加'}</span>
+              {invalid ? (
+                <span role="alert">请添加{kind}</span>
+              ) : (
+                <span>{added.length ? `已添加 ${added.length} 份` : '待添加'}</span>
+              )}
             </div>
             <label
               className={`drop ${drag === kind ? 'dragging' : ''}`}
@@ -101,6 +122,7 @@ export function MaterialPicker({
               )}
               <input
                 aria-label={`上传${kind}`}
+                aria-invalid={invalid}
                 type="file"
                 multiple
                 disabled={disabled}
@@ -161,11 +183,19 @@ export function MaterialPicker({
                     danger
                     aria-label={`移除${f.name}`}
                     icon={<DeleteOutlined />}
-                    onClick={() => change((old) => old.filter((v) => v.id !== f.id))}
+                    onClick={() => remove(f)}
                   />
                 </div>
               </div>
             ))}
+            {latest?.file.kind === kind && (
+              <div className="removed-file" role="status">
+                <span>已移除 {latest.file.name}</span>
+                <Button size="small" type="link" disabled={disabled} onClick={undo}>
+                  撤销移除
+                </Button>
+              </div>
+            )}
           </section>
         )
       })}

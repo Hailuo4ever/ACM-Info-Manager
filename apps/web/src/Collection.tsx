@@ -1,7 +1,20 @@
-import { useState } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Card, Form, Input, Result, Select, Space, Typography, message } from 'antd'
+import {
+  Alert,
+  Button,
+  Card,
+  Form,
+  Input,
+  Modal,
+  Popconfirm,
+  Result,
+  Select,
+  Space,
+  Typography,
+  message,
+} from 'antd'
 import {
   FileTextOutlined,
   TrophyOutlined,
@@ -23,15 +36,21 @@ import {
   type PublicItem,
 } from '@club/shared'
 import { api, post, report, batchId } from './api'
-import { Field, PageLoading, State, options, named } from './ui'
+import { Field, PageLoading, State, options, named, useLeaveWarning } from './ui'
 import { FilePreview } from './FilePreview'
-import { MaterialPicker } from './MaterialPicker'
+import { MaterialPicker, materialKinds } from './MaterialPicker'
 import { Brand, ThemeButton } from './appearance'
 import { ownerFields, ownerOptions } from './ownership'
+import { entryDraft, readDraft, storeDraft, supplementDraft, type SubmissionDraft } from './submissionDraft'
 import './collection.css'
 
 export const receiptLink = (token: string) => `${location.origin}/r/${token}`
 type Submitted = { id: number; receipt: number; token?: string }
+async function validateAmount(_: unknown, value = '') {
+  if (!value.trim()) throw Error('请输入申报金额')
+  if (!cents(value)) throw Error('申报金额须大于零')
+}
+
 export function Submission({
   entry,
   team,
@@ -39,6 +58,7 @@ export function Submission({
   type,
   done,
   cancel,
+  ref,
   admin,
   supplement,
 }: {
@@ -48,21 +68,72 @@ export function Submission({
   type: Kind
   done: (data: Submitted) => void
   cancel: () => void
+  ref?: Ref<() => void>
   admin?: { contest: number; teachers: PublicTeam['people'] }
   supplement?: { receipt: number; item: PublicItem }
 }) {
-  const [batch] = useState(batchId),
-    [files, change] = useState<Material[]>([]),
+  const award = type === 'awards'
+  const key = supplement
+    ? supplementDraft(supplement.receipt, supplement.item)
+    : submitter
+      ? entryDraft(entry.slug, team.id, submitter, type)
+      : undefined
+  const defaultOwner = award ? 0 : submitter || 0
+  const [draft] = useState(() => (key ? readDraft(key) : undefined))
+  const [batch] = useState(() => draft?.batch ?? batchId()),
+    [started] = useState(() => draft?.started ?? Date.now()),
+    [files, change] = useState<Material[]>(draft?.files ?? []),
+    [fields, setFields] = useState<SubmissionDraft['values']>(() => {
+      const initial: SubmissionDraft['values'] = { owner: defaultOwner, ...draft?.values }
+      if (initial.owner && !team.people.some((p) => p.id === initial.owner)) initial.owner = undefined
+      const choices = award ? [...entry.prizes, '__other'] : entry.categories
+      if (initial.category && !choices.includes(initial.category)) initial.category = undefined
+      return initial
+    }),
+    [stored, setStored] = useState(!!draft),
     [uploading, upload] = useState(false),
     [errors, failed] = useState(false),
     [saving, save] = useState(false)
-  const award = type === 'awards'
   const endpoint = supplement
     ? `public/receipts/${supplement.receipt}`
     : admin
       ? 'admin'
       : `public/s/${entry.slug}`
   const busy = uploading || saving
+  const [attempted, setAttempted] = useState(false)
+  const picker = useRef<HTMLDivElement>(null)
+  const missing = supplement ? [] : materialKinds(award).filter((kind) => !files.some((f) => f.kind === kind))
+  const emptySupplement = supplement && !files.length && !fields.note?.trim()
+  const dirty = !!(
+    files.length ||
+    fields.amount ||
+    fields.note ||
+    fields.category ||
+    (fields.owner != null && fields.owner !== defaultOwner)
+  )
+  useEffect(() => {
+    if (key) setStored(storeDraft(key, dirty ? { batch, started, files, values: fields } : undefined))
+  }, [key, dirty, batch, started, files, fields])
+  const unsaved = errors || (dirty && !stored)
+  useLeaveWarning(busy || unsaved)
+  function requestCancel() {
+    if (busy) return
+    if (!unsaved) return cancel()
+    Modal.confirm({
+      title: '放弃未保存的内容？',
+      content: errors && stored ? '上传失败的文件需要重新选择。' : '返回后需要重新填写和上传材料。',
+      okText: '放弃并返回',
+      okButtonProps: { danger: true },
+      cancelText: '继续填写',
+      autoFocusButton: 'cancel',
+      onOk: cancel,
+    })
+  }
+  useImperativeHandle(ref, () => requestCancel)
+  function finish(result: Submitted) {
+    if (key) storeDraft(key)
+    done(result)
+  }
   async function submit(values: {
     owner: number
     amount: string
@@ -71,12 +142,16 @@ export function Submission({
     custom?: string
   }) {
     if (busy || errors) return
+    if (missing.length || emptySupplement) {
+      setAttempted(true)
+      picker.current?.scrollIntoView({ block: 'center' })
+      return
+    }
     save(true)
     try {
       const base = { files, batch, note: values.note || '' }
       if (supplement) {
-        if (!files.length && !values.note?.trim()) throw Error('请上传补充文件或填写说明')
-        done(
+        finish(
           await post<Submitted>(endpoint + '/supplement', {
             ...base,
             item: supplement.item.id,
@@ -85,16 +160,12 @@ export function Submission({
         )
         return
       }
-      if (!files.length || (!award && ['发票', '凭证'].some((k) => !files.some((f) => f.kind === k))))
-        throw Error(award ? '请上传证书' : '发票和凭证各至少一份')
-      const amount = award ? 0 : cents(values.amount)
-      if (!award && !amount) throw Error('请输入大于零的金额')
       const input = {
         ...base,
         team: team.id,
         submitter,
         ...ownerFields(values.owner),
-        cents: amount,
+        cents: award ? 0 : cents(values.amount),
         category: values.category === '__other' ? values.custom : values.category,
       }
       const submitPath = admin ? `admin/contests/${admin.contest}/${type}` : `${endpoint}/${type}`
@@ -104,7 +175,7 @@ export function Submission({
         !admin && navigator.locks
           ? await navigator.locks.request(`collection/${team.id}/${submitter}`, send)
           : await send()
-      done(submitted)
+      finish(submitted)
     } catch (e) {
       report(e)
     } finally {
@@ -116,10 +187,32 @@ export function Submission({
       className="submission"
       layout="vertical"
       requiredMark={false}
-      initialValues={{ owner: award ? 0 : submitter || 0 }}
+      initialValues={fields}
+      onValuesChange={(_, values) => setFields(values)}
+      disabled={saving}
+      scrollToFirstError={{ focus: true, block: 'center' }}
+      onFinishFailed={() => setAttempted(true)}
       onFinish={submit}
     >
-      <h2>{supplement ? '追加补件' : titles[type]}</h2>
+      <div className="submission-heading">
+        <h2>{supplement ? '追加补件' : titles[type]}</h2>
+        {key && dirty && (
+          <Popconfirm
+            title="清空本组草稿并返回？"
+            okText="清空草稿"
+            cancelText="继续填写"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => {
+              if (storeDraft(key)) cancel()
+              else message.error('清空草稿失败')
+            }}
+          >
+            <Button type="link" size="small" disabled={busy}>
+              清空草稿
+            </Button>
+          </Popconfirm>
+        )}
+      </div>
       {supplement ? (
         <Alert type="warning" message={supplement.item.reason} showIcon />
       ) : (
@@ -146,23 +239,37 @@ export function Submission({
               <Field name="category" label="费用类别" need>
                 <Select placeholder="选择类别" options={options(entry.categories)} />
               </Field>
-              <Field name="amount" label="申报金额（元）" need>
+              <Form.Item
+                name="amount"
+                label="申报金额（元）"
+                required
+                validateTrigger="onBlur"
+                rules={[{ validator: validateAmount }]}
+              >
                 <Input inputMode="decimal" prefix="¥" placeholder="本组合计" />
-              </Field>
+              </Form.Item>
             </div>
           )}
         </>
       )}
-      <MaterialPicker
-        endpoint={endpoint}
-        batch={batch}
-        award={award}
-        files={files}
-        change={change}
-        disabled={busy}
-        onFailure={failed}
-        onBusy={upload}
-      />
+      <div ref={picker}>
+        <MaterialPicker
+          endpoint={endpoint}
+          batch={batch}
+          award={award}
+          missing={attempted ? missing : []}
+          files={files}
+          change={change}
+          disabled={busy}
+          onFailure={failed}
+          onBusy={upload}
+        />
+        {attempted && emptySupplement && (
+          <p role="alert" className="danger">
+            请上传补充文件或填写说明
+          </p>
+        )}
+      </div>
       <p className="muted file-guide">
         {!award && !supplement && '每组至少一张发票和一份凭证。'}PDF、JPG 或 PNG，单份上限 20 MB。
       </p>
@@ -170,8 +277,13 @@ export function Submission({
         <Input.TextArea rows={2} maxLength={500} />
       </Field>
       {!supplement && !admin && <p className="muted">提交后仅可查看，修改请联系管理员。</p>}
+      {key && dirty && (
+        <p className={stored ? 'muted' : 'danger'} role="status">
+          {stored ? '草稿已暂存，本标签页内最多保留 24 小时。' : '草稿暂存失败，请在本页完成提交。'}
+        </p>
+      )}
       <div className="submit-bar">
-        <Button disabled={busy} onClick={cancel}>
+        <Button disabled={busy} onClick={requestCancel}>
           返回
         </Button>
         <Button type="primary" htmlType="submit" disabled={uploading || errors} loading={saving}>
@@ -294,7 +406,8 @@ function PublicEntry() {
               >
                 {k === 'expenses' ? <FileTextOutlined /> : <TrophyOutlined />}
                 <span>
-                  提交{titles[k]}
+                  {t && p && readDraft(entryDraft(c.slug, t.id, p.id, k)) ? '继续填写' : '提交'}
+                  {titles[k]}
                   <small>
                     {state(c[k])} {c[k].deadline && ` · ${c[k].deadline.replace('T', ' ')} 截止`}
                   </small>
@@ -369,7 +482,7 @@ function Receipt() {
             {v.reason && <Alert message={v.reason} type="warning" />}
             {v.status === '需补件' && r[v.type].mode !== '归档' && (
               <Button type="primary" block onClick={() => select(v)}>
-                追加补件
+                {readDraft(supplementDraft(r.id, v)) ? '继续补件' : '追加补件'}
               </Button>
             )}
           </Card>
@@ -379,13 +492,14 @@ function Receipt() {
   )
 }
 export default function Collection({ receipt = false }: { receipt?: boolean }) {
+  const { slug, token, id } = useParams()
   return (
     <main className="public-page">
       <header className="masthead">
         <Brand label={receipt ? '私密回执' : '材料收集'} />
         <ThemeButton />
       </header>
-      <div className="frame">{receipt ? <Receipt /> : <PublicEntry />}</div>
+      <div className="frame">{receipt ? <Receipt key={token || id} /> : <PublicEntry key={slug} />}</div>
     </main>
   )
 }

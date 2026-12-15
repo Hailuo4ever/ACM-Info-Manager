@@ -330,6 +330,20 @@
   font-size: 13px;
   color: var(--muted);
 }
+.overview-title {
+  font-weight: 700;
+}
+.pending-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+  font-weight: 600;
+}
+.overview a:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
 .meter {
   height: 9px;
   margin: 16px 0;
@@ -692,7 +706,7 @@
 }
 .review-filters {
   display: grid;
-  grid-template-columns: minmax(180px, 2fr) repeat(3, minmax(108px, 1fr)) auto;
+  grid-template-columns: minmax(170px, 2fr) repeat(3, minmax(100px, 1fr)) auto auto;
   align-items: center;
   gap: 10px;
   margin-bottom: 18px;
@@ -726,6 +740,62 @@
 }
 .review-viewer {
   scroll-margin-top: 18px;
+}
+.review-position,
+.attachment-nav {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.review-actions,
+.review-tools,
+.review-main,
+.approved-label,
+.attachment-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.review-actions,
+.approved-label,
+.attachment-nav {
+  justify-content: space-between;
+}
+.approved-label {
+  min-height: 30px;
+  margin-bottom: 4px;
+}
+.review-memo {
+  display: block;
+  margin: 16px 0 20px;
+}
+.review-memo textarea {
+  margin-top: 6px;
+}
+.attachment-nav {
+  margin-bottom: 10px;
+}
+.attachment-nav span[aria-live] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.payment-detail {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-bottom: 10px;
+  padding: 10px 14px;
+  background: var(--inset);
+  border-block: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.payment-detail strong {
+  font: 650 20px var(--display);
+}
+.payment-detail time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 .review-file {
   display: grid;
@@ -903,8 +973,38 @@
   .preview {
     grid-template-columns: 1fr;
   }
+  .review-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .review-filters .ant-input-search,
+  .review-filters .ant-select:last-child,
+  .review-filters .ant-checkbox-wrapper + .ant-btn-link {
+    grid-column: 1/-1;
+  }
 }
 @media (max-width: 720px) {
+  .review-actions {
+    flex-wrap: wrap;
+  }
+  .review-tools:not(:has(> .ant-btn:only-child)),
+  .review-main,
+  .review-drawer .ant-drawer-extra {
+    width: 100%;
+  }
+  .review-position,
+  .review-tools {
+    justify-content: space-between;
+  }
+  .review-position {
+    width: 100%;
+  }
+  .review-main .ant-btn-primary {
+    flex: 1;
+    height: 44px;
+  }
+  .review-actions .ant-btn {
+    padding-inline: 8px;
+  }
   .login {
     padding: 20px 4vw;
   }
@@ -1052,13 +1152,6 @@
   }
   .contest-info .overview {
     margin-block: 16px;
-  }
-  .review-filters {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .review-filters .ant-input-search,
-  .review-filters .ant-select:last-child {
-    grid-column: 1/-1;
   }
   .review-list .ant-card-extra {
     margin-left: 0;

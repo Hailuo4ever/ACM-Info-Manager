@@ -98,12 +98,20 @@ export function Listing<T extends { id: number }>({
   rows,
   columns,
   card,
+  emptyText,
 }: {
   rows: T[]
   columns: TableColumnsType<T>
   card: (r: T) => ReactNode
+  emptyText?: string
 }) {
   const desktop = Grid.useBreakpoint().md
+  if (!rows.length && emptyText)
+    return (
+      <p className="no-matches" role="status">
+        {emptyText}
+      </p>
+    )
   if (!desktop)
     return rows.length ? (
       <div className="stack">

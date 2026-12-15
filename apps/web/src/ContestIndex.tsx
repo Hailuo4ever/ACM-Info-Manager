@@ -37,7 +37,7 @@ export function ContestForm({ item }: { item?: Contest }) {
       initial={item || { categories: defaultCategories, prizes: defaultPrizes, solo: false }}
       onSave={async (v) => {
         const r = await post<{ id: number }>('admin/contests', { ...v, id: item?.id })
-        nav(`/contests/${r.id}`)
+        if (!item) nav(`/contests/${r.id}`)
       }}
     >
       <Field label="比赛名称" name="name" need />
@@ -80,28 +80,44 @@ export function Overview({ c, teams, items }: { c: Contest; teams: Team[]; items
   ]
   return (
     <div className="overview">
-      {stats.map(([kind, done, count, unit]) => (
-        <section key={kind}>
-          <div>
-            <b>{titles[kind]}</b>
-            <State value={state(c[kind])} />
-          </div>
-          <div
-            className="meter"
-            role="progressbar"
-            aria-label={titles[kind]}
-            aria-valuenow={count ? Math.round((done / count) * 100) : 0}
-          >
-            <i style={{ transform: `scaleX(${count ? done / count : 0})` }} />
-          </div>
-          <div>
-            <span>
-              {done} / {count} {unit}已处理
-            </span>
-            <span>待核对 {items.filter((v) => v.type === kind && v.status === '待核对').length}</span>
-          </div>
-        </section>
-      ))}
+      {stats.map(([kind, done, count, unit]) => {
+        const pending = items.filter((v) => v.type === kind && v.status === '待核对').length
+        const path = `/contests/${c.id}?tab=${kind}`
+        return (
+          <section key={kind}>
+            <div>
+              <Link to={path} className="overview-title">
+                {titles[kind]}
+              </Link>
+              <State value={state(c[kind])} />
+            </div>
+            <div
+              className="meter"
+              role="progressbar"
+              aria-label={titles[kind]}
+              aria-valuenow={count ? Math.round((done / count) * 100) : 0}
+            >
+              <i style={{ transform: `scaleX(${count ? done / count : 0})` }} />
+            </div>
+            <div>
+              <span>
+                {done} / {count} {unit}已处理
+              </span>
+              {pending ? (
+                <Link
+                  className="pending-link"
+                  to={`${path}&status=待核对`}
+                  aria-label={`${c.name} · ${titles[kind]}待核对 ${pending}`}
+                >
+                  待核对 {pending} <ArrowRightOutlined aria-hidden />
+                </Link>
+              ) : (
+                <span>待核对 0</span>
+              )}
+            </div>
+          </section>
+        )
+      })}
     </div>
   )
 }

@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Card, Checkbox, Drawer, Form, Input, Modal, Select, Space } from 'antd'
-import { EyeOutlined } from '@ant-design/icons'
+import { useSearchParams } from 'react-router-dom'
+import { Alert, Button, Card, Checkbox, Drawer, Form, Input, Modal, Select, Space, type InputRef } from 'antd'
+import { EyeOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons'
 import {
   cents,
   yuan,
@@ -15,21 +16,31 @@ import {
 } from '@club/shared'
 import { api, perform, post, batchId } from './api'
 import { Editor, Listing, useBoard } from './admin-ui'
-import { Field, State, named, options } from './ui'
+import { Field, State, named, options, useLeaveWarning } from './ui'
 import { FileViewer } from './FilePreview'
 import { Submission } from './Collection'
-import { BatchRecognition, estimate, Recognition } from './Recognition'
+import { BatchRecognition, estimate, PaymentDetails, Recognition } from './Recognition'
 import { MaterialPicker } from './MaterialPicker'
 import { ownerFields, ownerOptions } from './ownership'
 
 function NewItem({ c, type, teams, close }: { c: Contest; type: Kind; teams: Team[]; close: () => void }) {
+  const cancel = useRef<() => void>(null)
   const { people } = useBoard(),
     [team, set] = useState<number>()
   const t = teams.find((t) => t.id === team)
   return (
-    <Modal open onCancel={close} width={720} title="管理员代录" footer={null} maskClosable={false}>
+    <Modal
+      open
+      onCancel={() => (cancel.current ? cancel.current() : close())}
+      width={720}
+      title="管理员代录"
+      footer={null}
+      maskClosable={false}
+    >
       <Select
         aria-label="选择参赛队伍"
+        showSearch
+        optionFilterProp="label"
         style={{ width: '100%' }}
         placeholder="选择参赛队伍"
         options={named(teams)}
@@ -38,6 +49,7 @@ function NewItem({ c, type, teams, close }: { c: Contest; type: Kind; teams: Tea
       />
       {t && (
         <Submission
+          ref={cancel}
           entry={c}
           team={{ id: t.id, name: t.name, people: people.filter((p) => t.people.includes(p.id)) }}
           submitter={null}
@@ -56,6 +68,7 @@ function AppendFiles({ award, save }: { award: boolean; save: (input: object) =>
   const [files, setFiles] = useState<Material[]>([])
   const [busy, setBusy] = useState(false)
   const [errors, failed] = useState(false)
+  useLeaveWarning(open && (busy || errors || !!files.length))
   return (
     <>
       <Button
@@ -75,7 +88,16 @@ function AppendFiles({ award, save }: { award: boolean; save: (input: object) =>
         width={680}
         maskClosable={false}
         onCancel={() => {
-          if (!busy) setOpen(false)
+          if (busy) return
+          if (!files.length && !errors) return setOpen(false)
+          Modal.confirm({
+            title: '放弃本次追加的附件？',
+            okText: '放弃附件',
+            cancelText: '继续添加',
+            autoFocusButton: 'cancel',
+            okButtonProps: { danger: true },
+            onOk: () => setOpen(false),
+          })
         }}
         okText="保存附件"
         okButtonProps={{ disabled: busy || errors || !files.length }}
@@ -119,9 +141,11 @@ function Check({
   show: (id: number) => void
 }) {
   const { jobs, people, teams } = useBoard(),
-    [file, setFile] = useState(v.files[0]),
+    [fileIndex, setFileIndex] = useState(0),
+    file = v.files[fileIndex],
     index = rows.findIndex((r) => r.id === v.id)
   const viewer = useRef<HTMLDivElement>(null)
+  const amountInput = useRef<InputRef>(null)
   const related = jobs.filter((j) => j.item === v.id),
     estimateData = estimate(related),
     award = v.type === 'awards',
@@ -129,7 +153,11 @@ function Check({
   const otherIssues = related
     .filter((j) => j !== job)
     .flatMap((j) => [...j.issues, j.corrected ? '' : j.error].filter(Boolean))
-  const [amount, setAmount] = useState(((v.approved ?? v.cents) / 100).toFixed(2)),
+  const [initial] = useState(v)
+  const initialAmount = ((initial.approved ?? initial.cents) / 100).toFixed(2)
+  const [amount, setAmount] = useState(initialAmount),
+    [amountError, setAmountError] = useState(''),
+    [saving, setSaving] = useState(false),
     [memo, note] = useState(v.memo),
     [code, setCode] = useState(v.code),
     [date, setDate] = useState(v.date)
@@ -140,110 +168,166 @@ function Check({
         `admin/items/${v.id}/history`,
       ),
   })
-  const [version] = useState(v.version)
-  const stale = version !== v.version
+  const dirty =
+    amount !== initialAmount || memo !== initial.memo || date !== initial.date || code !== initial.code
+  useLeaveWarning(dirty || saving)
+  const stale = !saving && initial.version !== v.version
   const writable = !stale && c[v.type].mode !== '归档' && v.status !== '已作废'
-  const editable = writable && v.status !== '已确认'
-  const move = (delta: number) => {
-    const next = rows[index + delta]
-    if (next) show(next.id)
-    else close()
+  const editable = writable && !saving && v.status !== '已确认'
+  const nextPending = index >= 0 ? rows.slice(index + 1).find((row) => row.status === '待核对') : undefined
+  const subtotal = (estimateData.amount / 100).toFixed(2)
+  const complete = !estimateData.partial && related.length === v.files.filter((f) => f.kind === '发票').length
+  const canUseSubtotal =
+    editable &&
+    complete &&
+    estimateData.amount > 0 &&
+    estimateData.amount <= 99999999999 &&
+    related.every((j) => !j.issues.length && (j.corrected || !j.error))
+  function changeAmount(value: string) {
+    setAmountError('')
+    setAmount(value)
   }
-  async function review(status: string, values: object = {}, next = false) {
-    await post(`admin/items/${v.id}/review`, {
-      version,
-      status,
-      approved: !award && status === '已确认' ? cents(amount) : undefined,
-      code,
-      date,
-      memo,
-      ...values,
+  function leave(target?: Item) {
+    if (saving) return
+    const proceed = () => (target ? show(target.id) : close())
+    if (!dirty) return proceed()
+    Modal.confirm({
+      title: '放弃本组未保存的修改？',
+      okText: target ? '放弃并切换' : '放弃并关闭',
+      cancelText: '继续核对',
+      autoFocusButton: 'cancel',
+      okButtonProps: { danger: true },
+      onOk: proceed,
     })
-    if (next) move(1)
-    else close()
+  }
+  async function review(status: Item['status'], values: object = {}) {
+    setSaving(true)
+    try {
+      await post(`admin/items/${v.id}/review`, {
+        version: initial.version,
+        status,
+        code,
+        date,
+        memo,
+        ...values,
+      })
+      if (status === '已确认' && nextPending) show(nextPending.id)
+      else close()
+    } finally {
+      setSaving(false)
+    }
+  }
+  function confirm() {
+    if (!editable) return
+    let approved: number | undefined
+    try {
+      if (!award) approved = cents(amount)
+    } catch (error) {
+      setAmountError((error as Error).message)
+      amountInput.current?.focus({ cursor: 'all' })
+      return
+    }
+    void perform(() => review('已确认', { approved }))
   }
   return (
     <Drawer
       open
-      onClose={close}
+      className="review-drawer"
+      onClose={() => leave()}
       width={1180}
       title={`#${v.id} · ${v.snapshot.team} · ${v.category}`}
       extra={
-        <Space>
-          <Button disabled={index === 0} onClick={() => move(-1)}>
-            上一组
-          </Button>
-          <Button disabled={index === rows.length - 1} onClick={() => move(1)}>
-            下一组
-          </Button>
-        </Space>
+        index >= 0 &&
+        rows.length > 1 && (
+          <Space className="review-position">
+            <Button disabled={saving || index === 0} onClick={() => leave(rows[index - 1])}>
+              上一组
+            </Button>
+            <span>
+              {index + 1} / {rows.length}
+            </span>
+            <Button disabled={saving || index === rows.length - 1} onClick={() => leave(rows[index + 1])}>
+              下一组
+            </Button>
+          </Space>
+        )
       }
       footer={
         writable && (
-          <Space wrap>
-            <Editor title="作废" button={{ danger: true }} onSave={(v) => review('已作废', v)}>
-              <Field label="作废原因" name="reason" need />
-            </Editor>
+          <div className="review-actions" inert={saving}>
+            <div className="review-tools">
+              <Editor
+                title="作废"
+                button={{ danger: true, type: 'text' }}
+                onSave={(v) => review('已作废', v)}
+              >
+                <Field label="作废原因" name="reason" need />
+              </Editor>
+              {v.status !== '已确认' && (
+                <>
+                  <AppendFiles award={award} save={(values) => review('待核对', values)} />
+                  <Editor<{ team: number; target: number; category: string; reason: string }>
+                    title="修正归属或类别"
+                    initial={{
+                      team: v.team,
+                      target: v.teacher ? -v.teacher : v.owner || 0,
+                      category: v.category,
+                    }}
+                    onSave={({ target, ...form }) =>
+                      review('待核对', {
+                        ...form,
+                        ...ownerFields(target),
+                      })
+                    }
+                  >
+                    <Field name="team" label="队伍" need>
+                      <Select options={named(teams.filter((r) => r.contest === v.contest))} />
+                    </Field>
+                    <Form.Item noStyle shouldUpdate>
+                      {({ getFieldValue }) => {
+                        const t = teams.find((t) => t.id === getFieldValue('team'))
+                        if (!t) return null
+                        return (
+                          <Field name="target" key={t.id} label="归属" need>
+                            <Select
+                              options={ownerOptions(
+                                {
+                                  id: t.id,
+                                  name: t.name,
+                                  people: people.filter((p) => t.people.includes(p.id)),
+                                },
+                                award,
+                                null,
+                                people.filter((p) => t.teachers.includes(p.id)),
+                              )}
+                            />
+                          </Field>
+                        )
+                      }}
+                    </Form.Item>
+                    <Field label={award ? '奖项' : '费用类别'} name="category" need>
+                      {award ? <Input /> : <Select options={options(c.categories)} />}
+                    </Field>
+                    <Field name="reason" label="修正原因" need />
+                  </Editor>
+                </>
+              )}
+            </div>
             {v.status === '已确认' ? (
               <Button onClick={() => perform(() => review('待核对'))}>重新核对</Button>
             ) : (
-              <>
-                <AppendFiles award={award} save={(values) => review('待核对', values)} />
+              <div className="review-main">
                 {v.receipt && (
                   <Editor title="要求补件" onSave={(v) => review('需补件', v)}>
                     <Field label="补件原因" name="reason" need />
                   </Editor>
                 )}
-                <Editor<{ team: number; target: number; category: string; reason: string }>
-                  title="修正归属或类别"
-                  initial={{
-                    team: v.team,
-                    target: v.teacher ? -v.teacher : v.owner || 0,
-                    category: v.category,
-                  }}
-                  onSave={({ target, ...form }) =>
-                    review('待核对', {
-                      ...form,
-                      ...ownerFields(target),
-                    })
-                  }
-                >
-                  <Field name="team" label="队伍" need>
-                    <Select options={named(teams.filter((r) => r.contest === v.contest))} />
-                  </Field>
-                  <Form.Item noStyle shouldUpdate>
-                    {({ getFieldValue }) => {
-                      const t = teams.find((t) => t.id === getFieldValue('team'))
-                      if (!t) return null
-                      return (
-                        <Field name="target" key={t.id} label="归属" need>
-                          <Select
-                            options={ownerOptions(
-                              {
-                                id: t.id,
-                                name: t.name,
-                                people: people.filter((p) => t.people.includes(p.id)),
-                              },
-                              award,
-                              null,
-                              people.filter((p) => t.teachers.includes(p.id)),
-                            )}
-                          />
-                        </Field>
-                      )
-                    }}
-                  </Form.Item>
-                  <Field label={award ? '奖项' : '费用类别'} name="category" need>
-                    {award ? <Input /> : <Select options={options(c.categories)} />}
-                  </Field>
-                  <Field name="reason" label="修正原因" need />
-                </Editor>
-                <Button type="primary" onClick={() => perform(() => review('已确认', {}, true))}>
-                  {index === rows.length - 1 ? '确认材料' : '确认并查看下一组'}
+                <Button type="primary" loading={saving} onClick={confirm}>
+                  {nextPending ? '确认并查看下一组' : '确认材料'}
                 </Button>
-              </>
+              </div>
             )}
-          </Space>
+          </div>
         )
       }
     >
@@ -266,34 +350,63 @@ function Check({
             <>
               <h3>申报 {yuan(v.cents)}</h3>
               <div className="invoice-totals">
-                <div>
-                  可信小计 · {estimateData.count} 张 <b>{yuan(estimateData.amount)}</b>
-                </div>
-                {estimateData.partial && (
+                {estimateData.count > 0 && (
                   <div>
-                    {estimateData.pendingText} <b>{estimateData.pending}</b>
+                    可信小计 · {estimateData.count} 张 <b>{yuan(estimateData.amount)}</b>
                   </div>
                 )}
-                <div>
-                  可信小计与申报差额
-                  <b className={estimateData.amount !== v.cents ? 'danger' : undefined}>
-                    {yuan(estimateData.amount - v.cents)}
-                  </b>
-                </div>
+                {!complete ? (
+                  <div>
+                    {estimateData.pendingText || '发票识别未完成'} <b>{estimateData.pending}</b>
+                  </div>
+                ) : (
+                  <div>
+                    可信小计与申报差额
+                    <b className={estimateData.amount !== v.cents ? 'danger' : undefined}>
+                      {yuan(estimateData.amount - v.cents)}
+                    </b>
+                  </div>
+                )}
               </div>
-              {estimateData.partial && !!otherIssues.length && (
+              {!!otherIssues.length && (
                 <Alert type="warning" message={[...new Set(otherIssues)].join(' · ')} />
               )}
-              <label>
-                核定金额（元）
-                <Input value={amount} onChange={(e) => setAmount(e.target.value)} disabled={!editable} />
-              </label>
+              <div className="approved-label">
+                <label htmlFor="approved-amount">核定金额（元）</label>
+                {canUseSubtotal && subtotal !== amount && (
+                  <Button size="small" type="link" onClick={() => changeAmount(subtotal)}>
+                    填入可信小计
+                  </Button>
+                )}
+              </div>
+              <Input
+                id="approved-amount"
+                ref={amountInput}
+                inputMode="decimal"
+                prefix="¥"
+                value={amount}
+                status={amountError ? 'error' : undefined}
+                aria-invalid={!!amountError}
+                aria-describedby={amountError ? 'amount-error' : undefined}
+                onChange={(e) => changeAmount(e.target.value)}
+                disabled={!editable}
+              />
+              {amountError && (
+                <small className="danger" role="alert" id="amount-error">
+                  {amountError}
+                </small>
+              )}
             </>
           ) : (
             <Space direction="vertical">
               <label>
                 证书编号
-                <Input disabled={!editable} value={code} onChange={(e) => setCode(e.target.value)} />
+                <Input
+                  disabled={!editable}
+                  maxLength={500}
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                />
               </label>
               <label>
                 颁发日期
@@ -306,17 +419,24 @@ function Check({
               </label>
             </Space>
           )}
-          <p>管理备注</p>
-          <Input.TextArea disabled={!editable} value={memo} onChange={(e) => note(e.target.value)} />
+          <label className="review-memo">
+            管理备注
+            <Input.TextArea
+              disabled={!editable}
+              maxLength={500}
+              value={memo}
+              onChange={(e) => note(e.target.value)}
+            />
+          </label>
           <h3>提交材料</h3>
-          {v.files.map((f) => (
+          {v.files.map((f, i) => (
             <button
               key={f.id}
               type="button"
               className="review-file"
               aria-pressed={file.id === f.id}
               onClick={() => {
-                setFile(f)
+                setFileIndex(i)
                 viewer.current?.scrollIntoView({ block: 'start' })
               }}
             >
@@ -347,9 +467,29 @@ function Check({
         </section>
         <section>
           <div ref={viewer} className="review-viewer">
+            {v.files.length > 1 && (
+              <div className="attachment-nav">
+                <Button
+                  aria-label="上一份附件"
+                  icon={<LeftOutlined />}
+                  disabled={fileIndex === 0}
+                  onClick={() => setFileIndex(fileIndex - 1)}
+                />
+                <span aria-live="polite">
+                  {fileIndex + 1} / {v.files.length} · {file.kind} · {file.name}
+                </span>
+                <Button
+                  aria-label="下一份附件"
+                  icon={<RightOutlined />}
+                  disabled={fileIndex === v.files.length - 1}
+                  onClick={() => setFileIndex(fileIndex + 1)}
+                />
+              </div>
+            )}
+            {file.kind === '凭证' && /\.(png|jpe?g)$/i.test(file.name) && <PaymentDetails file={file.id} />}
             <FileViewer key={file.id} file={file} admin />
           </div>
-          {job && <Recognition key={job.id} job={job} writable={writable} />}
+          {job && <Recognition key={job.id} job={job} writable={writable && !saving} />}
         </section>
       </div>
     </Drawer>
@@ -368,13 +508,27 @@ export function ReviewList({
 }) {
   const { jobs } = useBoard(),
     award = type === 'awards'
-  const [team, choose] = useState<number>(),
-    [status, set] = useState<string>(),
-    [category, filter] = useState<string>(),
-    [q, search] = useState(''),
-    [abnormal, flag] = useState(false),
-    [adding, add] = useState(false),
+  const [params, setParams] = useSearchParams()
+  const [adding, add] = useState(false),
     [id, show] = useState<number>()
+  const team = teams.find((t) => t.id === Number(params.get('team')))?.id
+  const status = states.find((s) => s === params.get('status'))
+  const category = params.get('category') || undefined
+  const abnormal = !award && params.has('issues')
+  const [query, search] = useState('')
+  const q = query.trim().toLowerCase()
+  const filtered = !!(q || team || category || status || abnormal)
+  const pendingOnly = status === '待核对' && !q && !team && !category && !abnormal
+  function clearFilters() {
+    search('')
+    setParams({ tab: type }, { replace: true })
+  }
+  function filter(key: string, value?: number | string) {
+    const next = new URLSearchParams(params)
+    if (value) next.set(key, String(value))
+    else next.delete(key)
+    setParams(next, { replace: true })
+  }
   const rows = items
     .map((v) => {
       const related = jobs.filter((j) => j.item === v.id),
@@ -391,13 +545,14 @@ export function ReviewList({
         (!abnormal || v.issues.length) &&
         [v.snapshot.owner, v.snapshot.team, v.snapshot.submitter, v.category, ...v.snapshot.names]
           .join(' ')
+          .toLowerCase()
           .includes(q),
     )
   const current = items.find((v) => v.id === id)
   return (
     <Card
       className="review-list"
-      title={`${titles[type]} · ${rows.length}`}
+      title={`${titles[type]} · ${filtered ? `${rows.length} / ` : ''}${items.length}`}
       extra={
         <Space wrap>
           {!award && c.expenses.mode !== '归档' && <BatchRecognition key={c.id} contest={c.id} jobs={jobs} />}
@@ -412,19 +567,59 @@ export function ReviewList({
       }
     >
       <div className="review-filters">
-        <Input.Search placeholder="提交人、归属或队名" allowClear onChange={(e) => search(e.target.value)} />
-        <Select allowClear placeholder="队伍" options={named(teams)} onChange={choose} />
-        <Select allowClear placeholder="核对状态" options={options(states)} onChange={set} />
+        <Input.Search
+          placeholder="提交人、归属或队名"
+          aria-label="搜索材料"
+          value={query}
+          allowClear
+          onChange={(e) => search(e.target.value)}
+        />
         <Select
           allowClear
+          showSearch
+          optionFilterProp="label"
+          value={team}
+          aria-label="按队伍筛选"
+          placeholder="队伍"
+          options={named(teams)}
+          onChange={(v) => filter('team', v)}
+        />
+        <Select
+          allowClear
+          value={status}
+          aria-label="按核对状态筛选"
+          placeholder="核对状态"
+          options={options(states)}
+          onChange={(v) => filter('status', v)}
+        />
+        <Select
+          allowClear
+          value={category}
+          aria-label={award ? '按奖项筛选' : '按费用类别筛选'}
           placeholder={award ? '奖项' : '费用类别'}
           options={options([...new Set(items.map((v) => v.category))])}
-          onChange={filter}
+          onChange={(v) => filter('category', v)}
         />
-        {!award && <Checkbox onChange={(e) => flag(e.target.checked)}>仅识别异常</Checkbox>}
+        {!award && (
+          <Checkbox checked={abnormal} onChange={(e) => filter('issues', e.target.checked ? '1' : undefined)}>
+            仅识别异常
+          </Checkbox>
+        )}
+        {filtered && (
+          <Button type="link" onClick={clearFilters}>
+            清除筛选
+          </Button>
+        )}
       </div>
       <Listing
         rows={rows}
+        emptyText={
+          pendingOnly
+            ? `暂无待核对的${titles[type]}`
+            : filtered
+              ? '没有符合筛选条件的材料'
+              : `尚未收到${titles[type]}`
+        }
         columns={[
           { title: '编号', dataIndex: 'id' },
           { title: '队伍', render: (_, v) => v.snapshot.team },
@@ -437,7 +632,7 @@ export function ReviewList({
             hidden: award,
             render: (_, v) => (
               <div>
-                {yuan(v.result.amount)}
+                {v.result.count ? yuan(v.result.amount) : '—'}
                 {v.result.partial && (
                   <small>
                     {v.result.pendingText} · {v.result.pending}

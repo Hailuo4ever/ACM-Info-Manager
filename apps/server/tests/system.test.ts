@@ -19,6 +19,7 @@ import { backup, restore } from '../src/backup.ts'
 import { filePath } from '../src/attachments.ts'
 import { open } from '../src/core.ts'
 import { runNext } from '../src/recognition.ts'
+import { paymentDetails } from '../src/payment.ts'
 import { jobs, people as directory } from '../src/schema.ts'
 import { eq } from 'drizzle-orm'
 
@@ -102,6 +103,72 @@ async function fixture() {
   return { a, b, teacher, contest, team, base, gates }
 }
 type Receipt = { receipt: number; token: string; id: number }
+
+it('reads a single successful debit from a submitted proof without changing the invoice jobs', async () => {
+  const { a, team } = await fixture()
+  const guest = browser()
+  const batch = randomUUID()
+  const png = Buffer.from('89504e470d0a1a0a', 'hex')
+  const proof = await guest.file(`${entry}/uploads?batch=${batch}`, '付款.png', png)
+  const preview = `${admin}/files/${proof.id}/payment`
+  await staff.send(preview, undefined, 400)
+  const invoice = await guest.upload(batch, '发票')
+  await guest.send(entry + '/expenses', {
+    batch,
+    team,
+    submitter: a,
+    owner: a,
+    cents: 1000,
+    category: '报名费',
+    files: [invoice, { ...proof, kind: '凭证' }],
+  })
+  await guest.send(preview, undefined, 401)
+  await staff.send(`${admin}/files/${invoice.id}/payment`, undefined, 400)
+  const rows = [
+    '微信支付',
+    '示例酒店',
+    '−359.00',
+    '当前状态　支付成功',
+    '支付时间　2026年11月14日16:50:32',
+    '交易单号　12345678901234567890',
+  ]
+  const recognize = vi.spyOn(globalThis, 'fetch')
+  try {
+    recognize.mockResolvedValueOnce(
+      Response.json({ invoices: [], missed: [], pages: [{ page: 1, source: 'OCR', rows }] }),
+    )
+    expect(await staff.json(preview)).toEqual({
+      payment: { channel: '微信支付', merchant: '示例酒店', cents: 35900, paidAt: '2026-11-14 16:50:32' },
+    })
+    expect((await board()).jobs).toHaveLength(1)
+    recognize.mockRejectedValueOnce(new TypeError('offline'))
+    await staff.send(preview, undefined, 503)
+  } finally {
+    recognize.mockRestore()
+  }
+  expect(
+    paymentDetails(['支付宝', '示例航空公司', '-1,120.30', '交易成功', '付款时间　2026-09-0116:02:31']),
+  ).toMatchObject({ cents: 112030, channel: '支付宝', paidAt: '2026-09-01 16:02:31' })
+  expect(
+    paymentDetails([
+      '支付成功',
+      '示例餐厅',
+      '￥58.00',
+      '订单金额　¥60.00',
+      '优惠　¥2.00',
+      '实付金额　¥58.00',
+    ]),
+  ).toMatchObject({ cents: 5800, merchant: '示例餐厅' })
+  for (const invalid of [
+    ['交易成功', '+18.00'],
+    ['待支付', '¥320.00'],
+    ['支付成功', '订单金额　¥18.00', '优惠　¥2.00'],
+    [...rows, '已退款'],
+    [...rows, '-158.00'],
+  ]) {
+    expect(paymentDetails(invalid)).toBeNull()
+  }
+})
 
 it('reprocesses eligible invoices, keeps corrections and never exposes travel data in receipts or IDs in Excel', async () => {
   const { a, team, base, gates } = await fixture()

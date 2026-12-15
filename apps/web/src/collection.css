@@ -112,8 +112,15 @@
   padding: 8px 13px;
   background: var(--inset);
 }
-.submission h2 {
+.submission-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   margin: 8px 0 20px;
+}
+.submission-heading h2 {
+  margin: 0;
 }
 .submission .ant-form-item {
   margin-bottom: 16px;
@@ -140,6 +147,23 @@
 .material-header span {
   color: var(--muted);
   font-size: 13px;
+}
+.material-header [role='alert'] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.drop:has(input[aria-invalid='true']) {
+  border-color: var(--accent);
+}
+.removed-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 8px;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .drop {
   display: block;
@@ -262,9 +286,11 @@
     padding: 10px;
     font-size: 20px;
   }
+  .submission-heading {
+    margin-block: 5px 14px;
+  }
   .submission h2 {
     font-size: 21px;
-    margin-block: 5px 14px;
   }
   .drop {
     padding: 12px 8px;

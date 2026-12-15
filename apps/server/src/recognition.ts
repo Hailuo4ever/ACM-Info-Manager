@@ -5,7 +5,8 @@ import { invoice, invoicePreview, invoiceResult, z, type Item, type Job, type In
 import { filePath } from './attachments.ts'
 import { jobs, files, items } from './schema.ts'
 import { competition } from './contests.ts'
-import { param, check, required, type Store, type App } from './core.ts'
+import { param, path, check, required, type Store, type App } from './core.ts'
+import { paymentDetails } from './payment.ts'
 
 const normalize = (value: string) => value.normalize('NFKC').replace(/\s/g, '').toUpperCase()
 const identifier = (v: Invoice) => v.number && `${normalize(v.code)}-${normalize(v.number)}`
@@ -105,14 +106,14 @@ function cancelIfLocked(s: Store, job: Task) {
   return true
 }
 
-async function readInvoice(s: Store, file: string, url: string, preview = false) {
+async function readDocument(s: Store, file: string, url: string, preview = false) {
   const res = await fetch(`${url}/recognize${preview ? '?preview=true' : ''}`, {
     method: 'POST',
     body: await readFile(filePath(s, file)),
     signal: AbortSignal.timeout(120000),
   })
   if (!res.ok) throw Error('解析失败，请人工核对')
-  return (preview ? invoicePreview : invoiceResult).parse(await res.json())
+  return res.json()
 }
 
 export async function runNext(s: Store, url: string) {
@@ -129,7 +130,7 @@ export async function runNext(s: Store, url: string) {
   )
     return
   try {
-    const { invoices, missed, ignored } = await readInvoice(s, job.file, url)
+    const { invoices, missed, ignored } = invoiceResult.parse(await readDocument(s, job.file, url))
     if (cancelIfLocked(s, job)) return
     if (
       job.original.length &&
@@ -196,9 +197,25 @@ export function recognitionRoutes(app: App, s: Store, enabled: boolean) {
     )
     res.header('Cache-Control', 'no-store')
     try {
-      return await readInvoice(s, job.file, url, true)
+      return invoicePreview.parse(await readDocument(s, job.file, url, true))
     } catch {
       return res.code(503).send({ message: '暂时无法读取原件中的补充信息' })
+    }
+  })
+  app.get('/api/admin/files/:id/payment', async (req, res) => {
+    const file = required(
+      db
+        .select()
+        .from(files)
+        .where(eq(files.id, path(req).id))
+        .get(),
+    )
+    check(file.item && file.kind === '凭证' && file.mime.startsWith('image/'), '请选择已提交的图片凭证', 400)
+    try {
+      const { invoices, pages } = invoicePreview.parse(await readDocument(s, file.id, url, true))
+      return { payment: invoices.length ? null : paymentDetails(pages.flatMap((page) => page.rows)) }
+    } catch {
+      return res.code(503).send({ message: '暂时无法识别支付截图' })
     }
   })
   app.post('/api/admin/contests/:id/ocr/retry', async (req) =>

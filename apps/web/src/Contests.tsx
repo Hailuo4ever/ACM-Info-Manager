@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   Button,
   Alert,
@@ -451,6 +451,8 @@ function Exports({ c, teams, items }: { c: Contest; teams: Team[]; items: Item[]
 }
 export function ContestPage() {
   const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') || 'overview'
   const { id } = useParams(),
     { contests, teams, items } = useBoard()
   const c = contests.find((c) => c.id === Number(id))
@@ -482,6 +484,8 @@ export function ContestPage() {
       <Tabs
         className="contest-tabs"
         key={c.id}
+        activeKey={['teams', 'link', ...types, 'export'].includes(tab) ? tab : 'overview'}
+        onChange={(key) => setParams(key === 'overview' ? {} : { tab: key })}
         items={[
           {
             key: 'overview',
@@ -518,7 +522,9 @@ export function ContestPage() {
           ...types.map((k) => ({
             key: k,
             label: titles[k],
-            children: <ReviewList c={c} teams={list} items={rows.filter((v) => v.type === k)} type={k} />,
+            children: tab === k && (
+              <ReviewList c={c} teams={list} items={rows.filter((v) => v.type === k)} type={k} />
+            ),
           })),
           { key: 'export', label: '汇总与导出', children: <Exports c={c} teams={list} items={rows} /> },
         ]}
