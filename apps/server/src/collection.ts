@@ -2,6 +2,7 @@ import { eq, desc } from 'drizzle-orm'
 import type { FastifyRequest, FastifyReply } from 'fastify'
 import {
   request,
+  awardInfo,
   attachment,
   localTime,
   state,
@@ -157,7 +158,7 @@ export function collectionRoutes(app: App, s: Store) {
   })
   for (const type of types) {
     function create(c: Contest, req: FastifyRequest, res: FastifyReply, internal: boolean) {
-      const { batch, ...input } = request.parse(req.body)
+      const { batch, awardDate, ...input } = request.parse(req.body)
       const scope = internal ? 'a/' + req.user.id : 's/' + c.slug
       return db.transaction(() => {
         const prior = db.select().from(items).where(eq(items.batch, batch)).get()
@@ -198,6 +199,7 @@ export function collectionRoutes(app: App, s: Store) {
         }
         const data = {
           ...input,
+          ...(type === 'awards' && awardDate ? { award: { date: awardDate, level: '', note: '' } } : {}),
           snapshot: snapshot(s, t, submitter, owner, teacher),
           approved: null,
           additions: [],
@@ -267,6 +269,21 @@ export function collectionRoutes(app: App, s: Store) {
       .orderBy(desc(changes.id))
       .all(),
   )
+  app.post('/api/admin/items/:id/award', async (req) => {
+    const { version, award } = z.object({ version: id, award: awardInfo }).parse(req.body)
+    return db.transaction(() => {
+      const old = getItem(param(req))
+      check(
+        old.type === 'awards' &&
+          old.status === '已确认' &&
+          competition(s, old.contest).awards.mode !== '归档',
+        '该证书当前不可编辑',
+        409,
+      )
+      s.log(req.user, `修改获奖信息 #${old.id}`)
+      return update(old, version, req.user.login, { ...old.data, award }, old.status, '修改获奖信息')
+    })
+  })
   app.post('/api/admin/items/:id/review', async (req) => {
     const input = z
       .object({
@@ -280,6 +297,7 @@ export function collectionRoutes(app: App, s: Store) {
         category: label.optional(),
         memo: text.optional(),
         date: text.optional(),
+        award: awardInfo.optional(),
         code: text.optional(),
         batch: z.uuid().optional(),
         files: z.array(attachment).default([]),
@@ -292,6 +310,7 @@ export function collectionRoutes(app: App, s: Store) {
       check(c[old.type].mode !== '归档' && old.status !== '已作废', '记录已锁定', 409)
       check(old.status !== '已确认' || ['待核对', '已作废'].includes(input.status), '请先重新核对', 409)
       const { status, version, approved, files, batch, ...fields } = input
+      check(!fields.award || old.type === 'awards', '请选择获奖证书', 400)
       const data = {
         ...prev,
         ...fields,

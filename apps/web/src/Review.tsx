@@ -5,6 +5,7 @@ import { Alert, Button, Card, Checkbox, Drawer, Form, Input, Modal, Select, Spac
 import { EyeOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons'
 import {
   cents,
+  certificateInfo,
   yuan,
   states,
   titles,
@@ -22,6 +23,7 @@ import { Submission } from './Collection'
 import { BatchRecognition, estimate, PaymentDetails, Recognition } from './Recognition'
 import { MaterialPicker } from './MaterialPicker'
 import { ownerFields, ownerOptions } from './ownership'
+import { AwardFields, AwardEditor } from './AwardInfo'
 
 function NewItem({ c, type, teams, close }: { c: Contest; type: Kind; teams: Team[]; close: () => void }) {
   const cancel = useRef<() => void>(null)
@@ -154,6 +156,8 @@ function Check({
     .filter((j) => j !== job)
     .flatMap((j) => [...j.issues, j.corrected ? '' : j.error].filter(Boolean))
   const [initial] = useState(v)
+  const [info, setInfo] = useState(() => certificateInfo(v))
+  const previous = certificateInfo(initial)
   const initialAmount = ((initial.approved ?? initial.cents) / 100).toFixed(2)
   const [amount, setAmount] = useState(initialAmount),
     [amountError, setAmountError] = useState(''),
@@ -169,7 +173,13 @@ function Check({
       ),
   })
   const dirty =
-    amount !== initialAmount || memo !== initial.memo || date !== initial.date || code !== initial.code
+    amount !== initialAmount ||
+    memo !== initial.memo ||
+    date !== initial.date ||
+    code !== initial.code ||
+    info.date !== previous.date ||
+    info.level !== previous.level ||
+    info.note !== previous.note
   useLeaveWarning(dirty || saving)
   const stale = !saving && initial.version !== v.version
   const writable = !stale && c[v.type].mode !== '归档' && v.status !== '已作废'
@@ -209,6 +219,7 @@ function Check({
         code,
         date,
         memo,
+        award: award ? { ...info, level: info.level === v.category ? '' : info.level } : undefined,
         ...values,
       })
       if (status === '已确认' && nextPending) show(nextPending.id)
@@ -398,26 +409,29 @@ function Check({
               )}
             </>
           ) : (
-            <Space direction="vertical">
-              <label>
-                证书编号
-                <Input
-                  disabled={!editable}
-                  maxLength={500}
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                />
-              </label>
-              <label>
-                颁发日期
-                <Input
-                  disabled={!editable}
-                  type="date"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                />
-              </label>
-            </Space>
+            <>
+              <AwardFields value={info} onChange={setInfo} disabled={!editable} />
+              <div className="award-fields">
+                <label>
+                  证书编号
+                  <Input
+                    disabled={!editable}
+                    maxLength={500}
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                  />
+                </label>
+                <label>
+                  颁发日期
+                  <Input
+                    disabled={!editable}
+                    type="date"
+                    value={date}
+                    onChange={(e) => setDate(e.target.value)}
+                  />
+                </label>
+              </div>
+            </>
           )}
           <label className="review-memo">
             管理备注
@@ -626,6 +640,8 @@ export function ReviewList({
           { title: '提交人', render: (_, v) => v.snapshot.submitter },
           { title: '归属', render: (_, v) => v.snapshot.owner },
           { title: award ? '奖项' : '类别', dataIndex: 'category' },
+          { title: '获奖等级', hidden: !award, render: (_, v) => certificateInfo(v).level },
+          { title: '获奖时间', hidden: !award, render: (_, v) => certificateInfo(v).date || '—' },
           { title: '申报金额', hidden: award, render: (_, v) => yuan(v.cents) },
           {
             title: '识别金额',
@@ -655,7 +671,12 @@ export function ReviewList({
           {
             title: '操作',
             fixed: 'right',
-            render: (_, v) => <Button onClick={() => show(v.id)}>查看核对</Button>,
+            render: (_, v) => (
+              <Space>
+                {award && v.status === '已确认' && c.awards.mode !== '归档' && <AwardEditor item={v} />}
+                <Button onClick={() => show(v.id)}>查看核对</Button>
+              </Space>
+            ),
           },
         ]}
         card={(v) => (
@@ -667,6 +688,16 @@ export function ReviewList({
             <div className="review-owner">
               <span>{v.snapshot.owner}</span>
               <span>{v.category}</span>
+              {award && (
+                <span>
+                  {[
+                    certificateInfo(v).level !== v.category && certificateInfo(v).level,
+                    certificateInfo(v).date,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              )}
             </div>
             {!!v.issues.length && <small className="danger">{v.issues.join(' · ')}</small>}
             <div>
@@ -676,6 +707,7 @@ export function ReviewList({
                   {v.approved !== null && <small>核定 {yuan(v.approved)}</small>}
                 </span>
               )}
+              {award && v.status === '已确认' && c.awards.mode !== '归档' && <AwardEditor item={v} />}
               <Button onClick={() => show(v.id)}>查看核对</Button>
             </div>
           </div>

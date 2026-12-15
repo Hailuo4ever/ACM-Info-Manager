@@ -104,6 +104,74 @@ async function fixture() {
 }
 type Receipt = { receipt: number; token: string; id: number }
 
+it('exports student awards in the 14 school columns with independent award and student numbering', async () => {
+  const { a, b, teacher, team, base, contest } = await fixture()
+  await staff.send(admin + '/contests', { id: contest, organizer: '主办单位甲', level: '国家级', start: '' })
+  await staff.send(admin + '/teachers/save', { id: teacher, name: '老师', college: '甲学院' })
+  await staff.send(admin + '/members/save', {
+    id: a,
+    name: '甲',
+    number: '00001',
+    className: '一班',
+    college: '乙学院',
+  })
+  const create = async (owner: number | null, coach: number | null, date: string) => {
+    const batch = randomUUID()
+    const { id } = await staff.json(base + '/awards', {
+      batch,
+      team,
+      submitter: null,
+      owner,
+      teacher: coach,
+      category: '金奖',
+      files: [await staff.upload(batch, '证书', admin)],
+      awardDate: date,
+    })
+    await staff.send(`${admin}/items/${id}/review`, { version: 1, status: '已确认', memo: '内部管理备注' })
+    return id
+  }
+  const group = await create(null, null, '2026-02-03')
+  await create(b, null, '2026-02-04')
+  await create(null, teacher, '2026-02-05')
+  await create(a, null, '2025-01-01')
+  await create(b, null, '')
+  const award = { level: '一等奖', date: '2026-02-03', note: '团体' }
+  await staff.send(`${admin}/items/${group}/award`, { version: 2, award })
+  await staff.send(`${admin}/items/${group}/award`, { version: 2, award }, 409)
+  const route = `${admin}/award-statistics?year=2026&level=${encodeURIComponent('国家级')}`
+  await browser().send(route, undefined, 401)
+  const book = new Excel.Workbook()
+  await book.xlsx.load(Uint8Array.from((await staff.send(route)).rawPayload).buffer)
+  const tab = book.worksheets[0]
+  expect(tab.rowCount).toBe(4)
+  expect(tab.columnCount).toBe(14)
+  expect(tab.getRow(2).values).toEqual([
+    ,
+    1,
+    1,
+    '甲',
+    '00001',
+    '校赛',
+    '主办单位甲',
+    '国家级',
+    '一等奖',
+    '老师',
+    '甲学院',
+    '一班',
+    '乙学院',
+    '2026.2.3',
+    '团体',
+  ])
+  expect(tab.getCell('A3').text).toBe('')
+  expect(tab.getCell('B3').value).toBe(2)
+  expect(tab.getCell('C3').value).toBe('乙')
+  expect(tab.getCell('A4').value).toBe(2)
+  expect(tab.getCell('B4').value).toBe(3)
+  expect(tab.getCell('C4').value).toBe('乙')
+  expect(tab.getCell('H4').value).toBe('金奖')
+  expect(tab.getCell('N4').text).toBe('')
+})
+
 it('reads a single successful debit from a submitted proof without changing the invoice jobs', async () => {
   const { a, team } = await fixture()
   const guest = browser()

@@ -5,7 +5,7 @@ import { contests, coaches, roster, teams, slugs, people, items } from './schema
 import { param, path, check, required, secret, type App, type Store } from './core.ts'
 export function competition(s: Store, cid: number): Contest {
   const { data, ...row } = required(s.db.select().from(contests).where(eq(contests.id, cid)).get())
-  return { ...data, ...row }
+  return { ...contest.parse(data), ...row }
 }
 export function allContests(s: Store) {
   return s.db
@@ -13,7 +13,7 @@ export function allContests(s: Store) {
     .from(contests)
     .orderBy(desc(contests.id))
     .all()
-    .map(({ data, ...c }) => ({ ...data, ...c }))
+    .map(({ data, ...c }) => ({ ...contest.parse(data), ...c }))
 }
 export function allTeams(s: Store, cid?: number): Team[] {
   const rows = s.db.select().from(roster).all(),

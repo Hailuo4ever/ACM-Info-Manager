@@ -86,13 +86,15 @@ export const defaultCategories = [
   '其他费用',
 ]
 export const defaultPrizes = ['金奖', '银奖', '铜奖', '一等奖', '二等奖', '三等奖', '优胜奖', '优秀指导教师']
+export const optionalDate = z.union([z.iso.date(), z.literal('')]).default('')
 export const contest = z
   .object({
     name: label,
-    start: z.iso.date(),
-    end: z.union([z.iso.date(), z.literal('')]).default(''),
+    start: optionalDate,
+    end: optionalDate,
     series: text.default(''),
     level: text.default(''),
+    organizer: text.default(''),
     location: text.default(''),
     solo: z.boolean().default(false),
     note: text.default(''),
@@ -124,6 +126,12 @@ export type Payment = {
   merchant?: string
   paidAt?: string
 }
+export const awardInfo = z.object({
+  date: optionalDate,
+  level: text.default(''),
+  note: text.default(''),
+})
+export type AwardInfo = z.infer<typeof awardInfo>
 export const request = z.object({
   team: id,
   submitter: id.nullable(),
@@ -132,6 +140,7 @@ export const request = z.object({
   category: label,
   cents: z.int().min(0).max(99999999999).default(0),
   note: text.default(''),
+  awardDate: optionalDate,
   files: z.array(attachment).min(1),
   batch: z.uuid(),
 })
@@ -145,12 +154,13 @@ export type Snapshot = {
   teachers: number[]
   names: string[]
 }
-export type RecordData = Omit<z.infer<typeof request>, 'batch'> & {
+export type RecordData = Omit<z.infer<typeof request>, 'batch' | 'awardDate'> & {
   snapshot: Snapshot
   reason: string
   approved: number | null
   code: string
   date: string
+  award?: AwardInfo
   memo: string
   additions: { note: string; files: string[]; time: string }[]
 }
@@ -162,6 +172,13 @@ export type Item = RecordData & {
   created: string
   status: Status
   version: number
+}
+export function certificateInfo(item: Item): AwardInfo {
+  return {
+    level: item.award?.level || item.category,
+    date: item.award?.date ?? item.date,
+    note: item.award?.note ?? '',
+  }
 }
 export type PublicItem = Pick<
   Item,
@@ -343,6 +360,74 @@ export type Board = {
   tax: string
   backup: string
   receipts: { id: number; team: number; submitter: number; created: string }[]
+}
+export const awardColumns = [
+  '获奖项数序号',
+  '获奖人次数序号',
+  '学生姓名',
+  '学号',
+  '竞赛（科技活动）名称',
+  '主办单位',
+  '竞赛级别',
+  '获奖等级',
+  '指导教师',
+  '指导教师\n所属单位',
+  '获奖学生所属班级',
+  '学生所属学院',
+  '获奖时间',
+  '备注',
+]
+
+export function awardStatistics(
+  source: Pick<Board, 'contests' | 'people' | 'items' | 'teams'>,
+  filter: { year?: string; contest?: string; level?: string } = {},
+) {
+  const contests = new Map(source.contests.map((c) => [c.id, c]))
+  const people = new Map(source.people.map((p) => [p.id, p]))
+  const teams = new Map(source.teams.map((t) => [t.id, t]))
+  const awards = source.items
+    .filter((item) => item.type === 'awards' && item.status === '已确认' && !item.teacher)
+    .map((item) => ({ item, contest: contests.get(item.contest)!, info: certificateInfo(item) }))
+    .filter(
+      ({ item, contest, info }) =>
+        (!filter.contest || String(item.contest) === filter.contest) &&
+        (!filter.level || contest.level === filter.level) &&
+        (!filter.year || (info.date.slice(0, 4) || 'undated') === filter.year),
+    )
+    .sort(
+      (a, b) =>
+        (a.info.date || '9999').localeCompare(b.info.date || '9999') ||
+        a.item.contest - b.item.contest ||
+        a.item.id - b.item.id,
+    )
+  let personCount = 0
+  const rows = awards.flatMap(({ item, contest, info }, awardIndex) => {
+    const students = item.owner ? [item.owner] : item.snapshot.people
+    const teachers = (teams.get(item.team)?.teachers ?? item.snapshot.teachers).map((id) => people.get(id))
+    const units = [...new Set(teachers.map((t) => t?.college).filter(Boolean))]
+    return students.map((id, index) => {
+      const student = people.get(id)
+      const name = student?.name || (item.owner ? item.snapshot.owner : item.snapshot.names[index])
+      const values = [
+        index === 0 ? awardIndex + 1 : '',
+        ++personCount,
+        name,
+        student?.number || '',
+        contest.name,
+        contest.organizer,
+        contest.level,
+        info.level,
+        teachers.map((t) => t?.name).join('、'),
+        units.join('、'),
+        student?.className || '',
+        student?.college || '',
+        info.date ? info.date.split('-').map(Number).join('.') : '',
+        info.note,
+      ]
+      return { item, values }
+    })
+  })
+  return { rows, count: awards.length }
 }
 export function progress(t: Team, items: Item[]) {
   const valid = items.filter((v) => v.team === t.id && v.status !== '已作废')

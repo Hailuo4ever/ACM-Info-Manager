@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Checkbox, Form, Input, Segmented, Select, Typography } from 'antd'
+import { AutoComplete, Button, Checkbox, Form, Input, Segmented, Select, Space, Typography } from 'antd'
 import {
   ArrowRightOutlined,
   CalendarOutlined,
@@ -29,6 +29,8 @@ import { post } from './api'
 
 export function ContestForm({ item }: { item?: Contest }) {
   const nav = useNavigate()
+  const { contests } = useBoard()
+  const organizers = [...new Set(contests.map((c) => c.organizer).filter(Boolean))]
   return (
     <Editor
       title={item ? '编辑比赛' : '新建比赛'}
@@ -41,16 +43,37 @@ export function ContestForm({ item }: { item?: Contest }) {
       }}
     >
       <Field label="比赛名称" name="name" need />
+      <Field label="主办单位" name="organizer">
+        <AutoComplete
+          options={options(organizers)}
+          allowClear
+          placeholder="输入或选择已有主办单位"
+          onInputKeyDown={(e) => {
+            if (e.key === 'Escape') e.preventDefault()
+          }}
+        />
+      </Field>
       <div className="fields">
-        <Field name="start" label="开始日期" need>
-          <Input type="date" />
+        <Field name="level" label="竞赛级别">
+          <AutoComplete
+            onInputKeyDown={(e) => {
+              if (e.key === 'Escape') e.preventDefault()
+            }}
+            options={options(['国际级', '国家级', '省部级', '市级', '校级'])}
+            allowClear
+            placeholder="选择或输入级别"
+          />
         </Field>
-        <Field name="end" label="结束日期">
-          <Input type="date" />
-        </Field>
-        <Field label="地点" name="location" />
         <Field name="series" label="赛事系列" />
-        <Field label="比赛级别" name="level" />
+        <Field name="start" label="开始日期（选填）">
+          <Input type="date" />
+        </Field>
+        {item?.end && (
+          <Field name="end" label="结束日期">
+            <Input type="date" />
+          </Field>
+        )}
+        <Field label="地点" name="location" />
         <Form.Item name="solo" valuePropName="checked" label="比赛形式">
           <Checkbox>个人赛</Checkbox>
         </Form.Item>
@@ -151,6 +174,7 @@ function Balloon({ color, tilt }: { color: string; tilt: number }) {
 }
 
 export function ContestList() {
+  const navigate = useNavigate()
   const { contests, teams, items } = useBoard()
   const [query, search] = useState('')
   const [year, setYear] = useState<string>()
@@ -211,7 +235,10 @@ export function ContestList() {
       <header className="contest-summary">
         <div className="heading">
           <h1>比赛管理</h1>
-          <ContestForm />
+          <Space wrap>
+            <Button onClick={() => navigate('/contests/statistics')}>获奖统计</Button>
+            <ContestForm />
+          </Space>
         </div>
         <dl className="totals">
           {stats.map(({ label, count, unit, color, tilt }) => (
@@ -247,7 +274,9 @@ export function ContestList() {
           aria-label="比赛年份"
           placeholder="全部年份"
           allowClear
-          options={options([...new Set(contests.map((c) => c.start.slice(0, 4)))].sort().reverse())}
+          options={options(
+            [...new Set(contests.map((c) => c.start.slice(0, 4)).filter(Boolean))].sort().reverse(),
+          )}
           onChange={setYear}
         />
         <Select
@@ -269,9 +298,11 @@ export function ContestList() {
               <h2>
                 <Link to={url}>{c.name}</Link>
               </h2>
-              <span>
-                <CalendarOutlined /> {[c.start, c.location].filter(Boolean).join(' · ')}
-              </span>
+              {(c.start || c.location) && (
+                <span>
+                  <CalendarOutlined /> {[c.start, c.location].filter(Boolean).join(' · ')}
+                </span>
+              )}
               <small>
                 <span>{lineup.length} 支队伍</span>
                 <span>{lineup.flatMap((t) => t.people).length} 名队员</span>

@@ -89,8 +89,12 @@ test('管理员建赛、编队、开放入口，队员手机交件，跨设备�
     await nav.getByText('比赛管理').click()
     await page.getByRole('button', { name: /新建比赛/ }).click()
     await page.getByLabel('比赛名称').fill('秋季程序设计校赛')
-    await page.getByLabel('开始日期').fill('2026-11-01')
+    await page.getByRole('combobox', { name: '主办单位' }).fill('示例竞赛组委会')
+    await page.getByRole('combobox', { name: '竞赛级别' }).fill('省部级')
+    await page.keyboard.press('Escape')
     await save(page)
+    await expect(page.getByText(/示例竞赛组委会/)).toBeVisible()
+    await expect(page.locator('.contest-facts')).toContainText('省部级')
     await page.getByRole('tab', { name: '参赛队伍' }).click()
     await button(page, '新建队伍').click()
     await page.getByLabel('队伍名称').fill('编译通过')
@@ -167,6 +171,7 @@ test('管理员建赛、编队、开放入口，队员手机交件，跨设备�
     await expect(mobile.getByRole('button', { name: /提交报销材料/ })).toBeVisible()
     await mobile.getByRole('button', { name: /提交获奖证书/ }).click()
     await choose(mobile, '获得奖项', '金奖')
+    await mobile.getByLabel('获奖时间（选填）').fill('2026-11-02')
     await mobile.getByLabel('上传证书').setInputFiles(example('团队获奖'))
     await expect(mobile.getByText('团队获奖.pdf')).toBeVisible()
     await button(mobile, '确认提交').click()
@@ -239,11 +244,54 @@ test('管理员建赛、编队、开放入口，队员手机交件，跨设备�
     await page.getByRole('tab', { name: '获奖证书' }).click()
     await button(page, '查看核对').click()
     await expect(page.getByText('团队获奖.pdf')).toBeVisible()
+    await expect(page.getByLabel('获奖时间')).toHaveValue('2026-11-02')
+    await page.getByRole('combobox', { name: '获奖等级' }).fill('一等奖')
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('combobox', { name: '获奖等级' })).toHaveValue('一等奖')
     await page.getByLabel('证书编号').fill('TEST-0001')
     await button(page, '确认材料').click()
     await expect(page.getByRole('tabpanel', { name: '获奖证书' }).getByText('已确认')).toBeVisible()
+    await expect(page.getByRole('cell', { name: '一等奖' })).toBeVisible()
+    await button(page, '编辑获奖信息').click()
+    await page.getByLabel('统计备注（选填）').fill('团队获奖')
+    await save(page)
+    await expect(page.getByText('一等奖', { exact: true })).toBeVisible()
     await page.getByRole('tab', { name: '汇总与导出' }).click()
     await expect(page.getByRole('heading', { name: '¥100.00' })).toBeVisible()
+    await button(page, '获奖统计').click()
+    await expect(page.getByRole('table', { name: '学生获奖统计明细' }).getByRole('cell')).toHaveCount(14)
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: url })
+    await page.getByRole('button', { name: /复制数据/ }).click()
+    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    expect(copied.split('\t')).toEqual([
+      '1',
+      '1',
+      '测试队员',
+      '0001',
+      '秋季程序设计校赛',
+      '示例竞赛组委会',
+      '省部级',
+      '一等奖',
+      '测试老师',
+      '',
+      '',
+      '',
+      '2026.11.2',
+      '团队获奖',
+    ])
+    const download = page.waitForEvent('download')
+    await page.getByRole('link', { name: /导出 Excel/ }).click()
+    expect((await download).suggestedFilename()).toMatch(/获奖统计\.xlsx$/)
+    await page.setViewportSize({ width: 360, height: 800 })
+    await expectFits(page)
+    await expect(page.locator('.ant-message-notice')).toHaveCount(0)
+    await page.screenshot({
+      path: testInfo.outputPath('statistics-mobile.png'),
+      animations: 'disabled',
+      fullPage: true,
+    })
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goBack()
     for (const award of [false, true]) {
       const tab = award ? '获奖证书' : '报销材料'
       await page.getByRole('tab', { name: tab }).click()

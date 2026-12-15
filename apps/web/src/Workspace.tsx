@@ -7,6 +7,7 @@ import { Context } from './admin-ui'
 import { DirectoryPage } from './Directory'
 import { ContestList } from './ContestIndex'
 import { ContestPage } from './Contests'
+import { AwardStatistics } from './AwardStatistics'
 import { Settings } from './Settings'
 
 const pages = [
@@ -67,6 +68,7 @@ export default function Workspace({
           {error && <div role="alert">刷新失败，请重试</div>}
           <Routes>
             <Route path="/contests" element={<ContestList />} />
+            <Route path="/contests/statistics" element={<AwardStatistics />} />
             <Route path="/contests/:id" element={<ContestPage />} />
             <Route path="/members" element={<DirectoryPage key="members" kind="members" />} />
             <Route path="/teachers" element={<DirectoryPage key="teachers" kind="teachers" />} />

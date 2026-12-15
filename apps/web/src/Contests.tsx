@@ -399,6 +399,7 @@ function CollectionSettings({ c }: { c: Contest }) {
   )
 }
 function Exports({ c, teams, items }: { c: Contest; teams: Team[]; items: Item[] }) {
+  const navigate = useNavigate()
   const [team, choose] = useState<number>(),
     [category, filter] = useState<string>()
   const url = (key: string, format = 'zip') =>
@@ -441,6 +442,9 @@ function Exports({ c, teams, items }: { c: Contest; teams: Team[]; items: Item[]
       </Card>
       <Card title="获奖与名单">
         <Space wrap>
+          <Button type="primary" onClick={() => navigate(`/contests/statistics?contest=${c.id}`)}>
+            获奖统计
+          </Button>
           <Button href={url('awards', 'xlsx')}>获奖台账</Button>
           <Button href={url('awards')}>打包证书原件</Button>
           <Button href={url('roster')}>全场参赛名单</Button>
@@ -493,11 +497,13 @@ export function ContestPage() {
             children: (
               <section className="contest-info">
                 <div className="contest-facts">
-                  <span>
-                    <CalendarOutlined aria-hidden />
-                    {c.start}
-                    {c.end && ` 至 ${c.end}`}
-                  </span>
+                  {c.start && (
+                    <span>
+                      <CalendarOutlined aria-hidden />
+                      {c.start}
+                      {c.end && ` 至 ${c.end}`}
+                    </span>
+                  )}
                   {c.location && (
                     <span>
                       <EnvironmentOutlined aria-hidden />
@@ -505,6 +511,7 @@ export function ContestPage() {
                     </span>
                   )}
                   {(c.series || c.level) && <span>{[c.series, c.level].filter(Boolean).join(' · ')}</span>}
+                  {c.organizer && <span>主办单位　{c.organizer}</span>}
                   <span>
                     {list.length} 支队伍 · {list.flatMap((t) => t.people).length} 名队员
                   </span>

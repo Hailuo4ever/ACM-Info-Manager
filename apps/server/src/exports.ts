@@ -1,8 +1,19 @@
 import Excel from 'exceljs'
 import archiver from 'archiver'
-import { types, z, total, expenseSummary, invoiceFields, invoiceLabels } from '@club/shared'
+import {
+  types,
+  z,
+  total,
+  expenseSummary,
+  invoiceFields,
+  invoiceLabels,
+  certificateInfo,
+  awardStatistics,
+  awardColumns,
+  text,
+} from '@club/shared'
 import { allItems } from './collection.ts'
-import { competition, allTeams } from './contests.ts'
+import { competition, allTeams, allContests } from './contests.ts'
 import { directory, sheet } from './directory.ts'
 import { inspect } from './recognition.ts'
 import { param, path, type App, type Store } from './core.ts'
@@ -13,6 +24,39 @@ const safe = (value: string) =>
     .trim()
     .slice(0, 64) || '附件'
 export function exportRoutes(app: App, s: Store) {
+  app.get('/api/admin/award-statistics', async (req, res) => {
+    const filter = z
+      .object({ year: text.optional(), contest: text.optional(), level: text.optional() })
+      .parse(req.query)
+    const { rows } = awardStatistics(
+      {
+        contests: allContests(s),
+        teams: allTeams(s),
+        people: directory(s),
+        items: allItems(s),
+      },
+      filter,
+    )
+    const book = new Excel.Workbook()
+    const tab = sheet(book, '获奖统计', [awardColumns, ...rows.map((r) => r.values)])
+    const widths = [12, 14, 12, 16, 40, 36, 12, 14, 16, 20, 18, 24, 16, 26]
+    tab.columns.forEach((column, i) => {
+      column.width = widths[i]
+      column.alignment = { vertical: 'middle', wrapText: true }
+    })
+    tab.getColumn(4).numFmt = '@'
+    tab.getRow(1).height = 32
+    const scope = filter.year === 'undated' ? '时间待补' : filter.year || ''
+    const filename = `${scope}学生学科竞赛和科技活动获奖统计.xlsx`
+    s.log(req.user, `导出获奖统计 ${rows.length} 人次`)
+    return res
+      .type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      .header(
+        'Content-Disposition',
+        `attachment; filename=awards.xlsx; filename*=UTF-8''${encodeURIComponent(filename)}`,
+      )
+      .send(Buffer.from(await book.xlsx.writeBuffer()))
+  })
   app.get('/api/admin/contests/:id/exports/:type', async (req, res) => {
     const type = z.enum([...types, 'roster']).parse(path(req).type),
       c = competition(s, param(req))
@@ -99,7 +143,7 @@ export function exportRoutes(app: App, s: Store) {
       ])
     } else
       sheet(book, '获奖台账', [
-        ['比赛', '队伍', '获奖对象', '奖项', '证书编号', '颁发日期'],
+        ['比赛', '队伍', '获奖对象', '奖项', '证书编号', '颁发日期', '获奖等级', '获奖时间', '统计备注'],
         ...rows.map((v) => [
           c.name,
           v.snapshot.team,
@@ -107,6 +151,9 @@ export function exportRoutes(app: App, s: Store) {
           v.category,
           v.code,
           v.date,
+          certificateInfo(v).level,
+          certificateInfo(v).date,
+          certificateInfo(v).note,
         ]),
       ])
     const buffer = Buffer.from(await book.xlsx.writeBuffer())

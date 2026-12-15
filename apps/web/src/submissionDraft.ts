@@ -8,6 +8,7 @@ const draft = z.object({
     owner: z.int().optional(),
     category: z.string().optional(),
     custom: z.string().optional(),
+    awardDate: z.string().optional(),
     amount: z.string().optional(),
     note: z.string().optional(),
   }),

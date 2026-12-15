@@ -107,6 +107,7 @@ export function Submission({
   const dirty = !!(
     files.length ||
     fields.amount ||
+    fields.awardDate ||
     fields.note ||
     fields.category ||
     (fields.owner != null && fields.owner !== defaultOwner)
@@ -140,6 +141,7 @@ export function Submission({
     note?: string
     category: string
     custom?: string
+    awardDate?: string
   }) {
     if (busy || errors) return
     if (missing.length || emptySupplement) {
@@ -167,6 +169,7 @@ export function Submission({
         ...ownerFields(values.owner),
         cents: award ? 0 : cents(values.amount),
         category: values.category === '__other' ? values.custom : values.category,
+        awardDate: values.awardDate,
       }
       const submitPath = admin ? `admin/contests/${admin.contest}/${type}` : `${endpoint}/${type}`
       const send = () => post<Submitted>(submitPath, input)
@@ -233,6 +236,9 @@ export function Submission({
                   getFieldValue('category') === '__other' && <Field name="custom" label="奖项原文" need />
                 }
               </Form.Item>
+              <Field name="awardDate" label="获奖时间（选填）">
+                <Input type="date" />
+              </Field>
             </>
           ) : (
             <div className="profile-fields">
@@ -313,9 +319,11 @@ function PublicEntry() {
     <>
       <div className="entry-heading">
         <h1>{c.name}</h1>
-        <div>
-          <CalendarOutlined /> {c.start}　{c.location}
-        </div>
+        {(c.start || c.location) && (
+          <div>
+            {c.start && <CalendarOutlined />} {[c.start, c.location].filter(Boolean).join('　')}
+          </div>
+        )}
       </div>
       {sent ? (
         <Card>
