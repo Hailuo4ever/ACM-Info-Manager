@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
-import { Button, Form, Input, Modal, Spin, message } from 'antd'
+import { useMutation } from '@tanstack/react-query'
+import { Button, Form, Input, Modal, message } from 'antd'
 import {
   CloudServerOutlined,
   DeleteOutlined,
@@ -8,17 +8,17 @@ import {
   PlusOutlined,
   UserOutlined,
 } from '@ant-design/icons'
-import type { User } from '@club/shared'
+import type { SettingsData, User } from '@club/shared'
 import { api, client, report } from './api'
-import { Editor, useBoard } from './admin-ui'
+import { AdminData, Editor } from './admin-ui'
 import { required } from './ui'
+import { Storage } from './Storage'
 import './settings.css'
 
 type Account = User & { disabled: boolean }
 const passwordRules = [...required, { min: 8, max: 128, message: '密码长度应为 8 至 128 位' }]
 
-function MyAccount() {
-  const { user } = useBoard()
+function MyAccount({ user }: { user: User }) {
   return (
     <section className="my-account" aria-label="当前账号">
       <UserOutlined />
@@ -64,20 +64,19 @@ function MyAccount() {
 
 type InvoiceFields = { school: string; tax: string }
 type InvoiceDraft = InvoiceFields & { previous: InvoiceFields }
-function InvoiceSettings() {
-  const { school, tax } = useBoard()
+function InvoiceSettings({ school, tax }: InvoiceFields) {
   const [draft, setDraft] = useState<InvoiceDraft>()
   const stale = draft && (draft.previous.school !== school || draft.previous.tax !== tax)
   const save = useMutation({
     mutationFn: (input: InvoiceDraft) => api('admin/settings', input),
     async onSuccess() {
-      await client.invalidateQueries({ queryKey: ['board'] })
+      await client.invalidateQueries({ queryKey: ['admin', 'settings'] })
       setDraft(undefined)
       message.success('已保存发票核对信息')
     },
     onError(error) {
       report(error)
-      void client.invalidateQueries({ queryKey: ['board'] })
+      void client.invalidateQueries({ queryKey: ['admin', 'settings'] })
     },
   })
   function edit(field: keyof InvoiceFields, value: string) {
@@ -143,13 +142,9 @@ function InvoiceSettings() {
 }
 
 type AccountChange = { account: Account; action: '启用' | '停用' | '删除' }
-function Accounts() {
+function Accounts({ accounts }: { accounts: Account[] }) {
   const [pending, setPending] = useState<AccountChange>()
-  const { data, error, isPending, refetch } = useQuery({
-    queryKey: ['settings'],
-    queryFn: () => api<{ accounts: Account[] }>('admin/settings'),
-  })
-  const refresh = () => client.invalidateQueries({ queryKey: ['settings'] })
+  const refresh = () => client.invalidateQueries({ queryKey: ['admin', 'settings'] })
   const change = useMutation({
     mutationFn: ({ account, action }: AccountChange) =>
       action === '删除'
@@ -192,14 +187,8 @@ function Accounts() {
           </Form.Item>
         </Editor>
       </div>
-      {isPending && <Spin delay={150} />}
-      {error && (
-        <div role="alert">
-          账号列表加载失败 <Button onClick={() => refetch()}>重试</Button>
-        </div>
-      )}
       <ul className="account-list">
-        {data?.accounts.map((account) => (
+        {accounts.map((account) => (
           <li key={account.id}>
             <div className="account-name">
               <strong>{account.login}</strong>
@@ -257,8 +246,14 @@ function Accounts() {
   )
 }
 
-export function Settings() {
-  const { user, backup } = useBoard()
+export function Settings({ user }: { user: User }) {
+  return (
+    <AdminData<SettingsData> path="settings" interval={30000}>
+      {(data) => <SettingsPanel user={user} {...data} />}
+    </AdminData>
+  )
+}
+function SettingsPanel({ user, backup, accounts, school, tax }: SettingsData & { user: User }) {
   return (
     <div className={user.root ? 'settings' : 'settings personal-settings'}>
       <header className="settings-title">
@@ -269,9 +264,10 @@ export function Settings() {
           <i />
         </div>
       </header>
-      <MyAccount />
-      <InvoiceSettings />
-      {user.root && <Accounts />}
+      <MyAccount user={user} />
+      <InvoiceSettings school={school} tax={tax} />
+      {user.root && <Accounts accounts={accounts} />}
+      {user.root && <Storage />}
       <section className="backup-status">
         <CloudServerOutlined />
         <strong>自动备份</strong>

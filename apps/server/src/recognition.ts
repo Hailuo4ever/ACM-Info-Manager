@@ -1,20 +1,32 @@
-import { eq, and, isNotNull } from 'drizzle-orm'
+import { eq, and, inArray, isNull, sql } from 'drizzle-orm'
 import { readFile } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
-import { invoice, invoicePreview, invoiceResult, z, type Item, type Job, type Invoice } from '@club/shared'
-import { filePath } from './attachments.ts'
-import { jobs, files, items } from './schema.ts'
+import {
+  compareAmounts,
+  invoice,
+  invoicePreview,
+  invoiceResult,
+  z,
+  type Item,
+  type Job,
+  type Invoice,
+  type MaterialCheck,
+} from '@club/shared'
+import { filePath, invoiceReading, type Upload } from './attachments.ts'
+import { jobs, files, items, type UploadReading } from './schema.ts'
 import { competition } from './contests.ts'
 import { param, path, check, required, type Store, type App } from './core.ts'
 import { paymentDetails } from './payment.ts'
 
 const normalize = (value: string) => value.normalize('NFKC').replace(/\s/g, '').toUpperCase()
-const identifier = (v: Invoice) => v.number && `${normalize(v.code)}-${normalize(v.number)}`
+const identifier = (v: Pick<Invoice, 'number' | 'code'>) =>
+  v.number && `${normalize(v.code)}-${normalize(v.number)}`
 const reviewable = (status: string) => status === '待核对' || status === '需补件'
+type Expense = Pick<Item, 'snapshot' | 'owner' | 'category'>
 
 function reviewBill(
   bill: Invoice,
-  item: Item | undefined,
+  item: Expense | undefined,
   school: string,
   tax: string,
   duplicates: string[],
@@ -37,13 +49,13 @@ function reviewBill(
   if (item && bill.passenger) {
     const passenger = normalize(bill.passenger)
     const matches = item.snapshot.names.filter((name) => normalize(name) === passenger)
-    if (!matches.length) issues.add('旅客不在提交时的队伍名单中')
+    if (!matches.length && item.snapshot.team) issues.add('旅客不在提交时的队伍名单中')
     if (matches.length > 1) issues.add('队内旅客同名，请核对归属')
     if (item.owner && normalize(item.snapshot.owner) !== passenger) issues.add('旅客与费用归属人不符')
   }
   const excluded = issues.size > 0
   if (
-    item &&
+    item?.category &&
     bill.suggestedCategory &&
     bill.suggestedCategory !== '其他费用' &&
     bill.suggestedCategory !== item.category
@@ -52,25 +64,196 @@ function reviewBill(
   return { issues: [...issues], excluded }
 }
 
-export function inspect(s: Store, records: Item[]): Job[] {
-  const school = s.setting('school') || '',
-    tax = s.setting('tax') || ''
-  const rows = s.db.select().from(jobs).all()
-  const attached = s.db
-    .select({ id: files.id, digest: files.digest, kind: files.kind, item: files.item })
-    .from(files)
-    .where(isNotNull(files.item))
-    .all()
-  const hashes = new Map(attached.map((f) => [f.id, f.digest]))
-  const proofs = new Set(attached.filter((f) => f.kind === '凭证').map((f) => `${f.item}/${f.digest}`))
-  const submissions = new Map(records.map((v) => [v.id, v]))
-  const index = new Map<string, number[]>()
-  for (const row of rows) {
-    if (submissions.get(row.item)?.status === '已作废') continue
-    for (const token of [hashes.get(row.file), ...(row.corrected ?? row.original).map(identifier)]) {
-      if (token) index.set(token, [...(index.get(token) || []), row.item])
+function needsReading(file: Upload): file is Upload & { kind: MaterialCheck['kind'] } {
+  return file.kind === '发票' || (file.kind === '凭证' && file.mime.startsWith('image/'))
+}
+
+// Cross-contest duplicate checks need only matching identifiers. Fetch full OCR data for the selected records below.
+function submittedTokens(s: Store, wanted: Set<string>) {
+  const matches = new Map<string, string[]>()
+  if (!wanted.size) return matches
+  function add(token: string, item: string) {
+    if (!wanted.has(token)) return
+    const entries = matches.get(token)
+    if (entries) entries.push(item)
+    else matches.set(token, [item])
+  }
+  const submitted = s.sqlite.prepare<
+    [],
+    { item: string; digest: string; code: string; number: string; position: number | null }
+  >(`
+    SELECT j.item, f.digest, bill.key AS position, coalesce(bill.value ->> 'code', '') AS code,
+           coalesce(bill.value ->> 'number', '') AS number
+    FROM ocr_jobs j JOIN files f ON f.id = j.file JOIN submissions i ON i.id = j.item
+    LEFT JOIN json_each(coalesce(j.corrected, j.original)) bill
+    WHERE i.status <> '已作废'
+  `)
+  for (const row of submitted.iterate()) {
+    if (!row.position) add(row.digest, row.item)
+    add(identifier(row), row.item)
+  }
+  return matches
+}
+
+function duplicateTokens(s: Store, list: Upload[]) {
+  const seen = new Set<string>()
+  const duplicates = new Set<string>()
+  for (const file of list) {
+    if (file.kind !== '发票') continue
+    const reading = file.recognition
+    const numbers = reading && 'invoices' in reading ? reading.invoices.map(identifier) : []
+    for (const token of [file.digest, ...numbers]) {
+      if (!token) continue
+      if (seen.has(token)) duplicates.add(token)
+      seen.add(token)
     }
   }
+  if (list.some((file) => needsReading(file) && !file.recognition)) return duplicates
+  for (const token of submittedTokens(s, seen).keys()) duplicates.add(token)
+  return duplicates
+}
+
+function supplementChecks(s: Store, item: Item, list: Upload[], checks: MaterialCheck[]) {
+  const kinds = new Map(item.files.map((file) => [file.id, file.kind]))
+  const original = s.db
+    .select({ id: files.id, digest: files.digest, mime: files.mime, recognition: files.recognition })
+    .from(files)
+    .where(eq(files.item, item.id))
+    .all()
+  const invoices = new Set(original.filter((f) => kinds.get(f.id) === '发票').map((f) => f.digest))
+  const proofs = new Set(original.filter((f) => kinds.get(f.id) === '凭证').map((f) => f.digest))
+  for (const file of list) {
+    if (file.kind === '证书') continue
+    if (!(file.kind === '发票' ? proofs : invoices).has(file.digest)) continue
+    let check = checks.find((c) => c.id === file.id)
+    if (!check) {
+      check = { id: file.id, kind: file.kind, cents: null, issues: [] }
+      checks.push(check)
+    }
+    check.issues.push('与原组的' + (file.kind === '发票' ? '凭证' : '发票') + '相同，请核对分类')
+  }
+  const invoice = checks.find((c) => c.kind === '发票')
+  if (invoice) {
+    const prior = s.db.select().from(jobs).where(eq(jobs.item, item.id)).all()
+    const bills = prior.flatMap((job) => job.corrected ?? job.original)
+    const incomplete = prior.some((job) => !job.corrected && job.status !== '已识别')
+    invoice.priorCents =
+      incomplete || bills.some((bill) => bill.cents === null)
+        ? null
+        : bills.reduce((total, bill) => total + bill.cents!, 0)
+  }
+  const payment = checks.find((c) => c.kind === '凭证')
+  if (payment) {
+    const amounts = original
+      .filter((f) => kinds.get(f.id) === '凭证' && f.mime.startsWith('image/'))
+      .map((f) => (f.recognition && 'payment' in f.recognition ? f.recognition.payment?.cents : undefined))
+    payment.priorCents = amounts.some((value) => value == null)
+      ? null
+      : amounts.reduce<number>((sum, value) => sum + value!, 0)
+  }
+}
+
+export function checkUploads(s: Store, list: Upload[], expense: Expense | Item): MaterialCheck[] {
+  const school = s.setting('school') || ''
+  const tax = s.setting('tax') || ''
+  const proofs = new Set(list.filter((f) => f.kind === '凭证').map((f) => f.digest))
+  const duplicates = duplicateTokens(s, list)
+  const checks: MaterialCheck[] = []
+  for (const file of list.filter(needsReading)) {
+    const { id, kind, digest, recognition } = file
+    const result: MaterialCheck = { id, kind, cents: null, issues: [] }
+    checks.push(result)
+    if (!recognition) {
+      result.pending = true
+      continue
+    }
+    if (kind === '发票' && proofs.has(digest)) result.issues.push('发票与凭证文件相同，请核对凭证')
+    if (kind === '发票' && duplicates.has(digest)) result.issues.push('疑似重票，请核对是否重复提交')
+    if ('error' in recognition) {
+      result.failed = true
+      result.issues.push(recognition.error)
+      continue
+    }
+    const { invoices, payment } = recognition
+    if (kind === '凭证') {
+      if (payment) result.cents = payment.cents
+      else result.issues.push(invoices.length ? '这份凭证像是发票，请核对分类' : '未能识别实付金额')
+      continue
+    }
+    const { error } = invoiceReading(recognition)
+    if (error) result.issues.push(error)
+    if (invoices.some((bill) => duplicates.has(identifier(bill))))
+      result.issues.push('疑似重票，请核对是否重复提交')
+    for (const bill of invoices) {
+      const { issues } = reviewBill(bill, expense, school, tax, [])
+      if (!bill.number) result.issues.push('未识别发票号码')
+      if (bill.cents === null) result.issues.push('未识别发票金额')
+      result.issues.push(...issues)
+    }
+    if (!error && invoices.every((bill) => bill.cents !== null))
+      result.cents = invoices.reduce((total, bill) => total + bill.cents!, 0)
+    result.issues = [...new Set(result.issues)]
+    if (result.issues.length > 1) result.issues = result.issues.filter((issue) => issue !== '需人工核对')
+  }
+  if ('id' in expense && list.length) supplementChecks(s, expense, list, checks)
+  return checks
+}
+
+export function requireExplanation(
+  s: Store,
+  list: Upload[],
+  expense: (Expense & { cents: number }) | Item,
+  note: string,
+  reported?: boolean,
+) {
+  const checks = checkUploads(s, list, expense)
+  check(!checks.some((file) => file.pending), '请等待材料识别完成后再提交', 409)
+  const issues = compareAmounts(checks, expense.cents).issues
+  for (const result of checks) {
+    if (result.issues.length) {
+      const file = list.find((file) => file.id === result.id)!
+      issues.push(`${file.name} · ${result.issues.join('、')}`)
+    }
+  }
+  if (reported) issues.push('队员反馈识别有误')
+  check(!issues.length || note.trim(), '请填写补充说明，说明识别差异和实际情况', 400)
+  return issues.length ? issues : undefined
+}
+
+export function inspect(s: Store, records: Item[]): Job[] {
+  if (!records.length) return []
+  const school = s.setting('school') || '',
+    tax = s.setting('tax') || ''
+  const submissions = new Map(records.map((v) => [v.id, v]))
+  const ids = [...submissions.keys()]
+  const rows = s.db
+    .select()
+    .from(jobs)
+    .where(inArray(jobs.item, ids))
+    .orderBy(sql`${jobs}.rowid`)
+    .all()
+  const hashes = new Map(
+    s.db
+      .select({ id: files.id, digest: files.digest })
+      .from(files)
+      .where(inArray(files.item, ids))
+      .all()
+      .map((f) => [f.id, f.digest]),
+  )
+  const proofs = new Set(
+    records.flatMap((item) =>
+      item.files.filter((file) => file.kind === '凭证').map((file) => `${item.id}/${hashes.get(file.id)}`),
+    ),
+  )
+  const tokens = new Set<string>()
+  for (const row of rows) {
+    tokens.add(hashes.get(row.file)!)
+    for (const bill of row.corrected ?? row.original) {
+      const number = identifier(bill)
+      if (number) tokens.add(number)
+    }
+  }
+  const index = submittedTokens(s, tokens)
   function duplicates(token: string | undefined): string[] {
     const matches = token && index.get(token)
     if (!matches || matches.length < 2) return []
@@ -95,9 +278,7 @@ function cancelIfLocked(s: Store, job: Task) {
   if (!job.retry) return false
   const row = required(s.db.select().from(items).where(eq(items.id, job.item)).get())
   const current = required(s.db.select().from(jobs).where(eq(jobs.id, job.id)).get())
-  const contest = competition(s, row.contest)
-  if (reviewable(row.status) && !current.corrected && !contest.archived && contest.expenses.mode !== '归档')
-    return false
+  if (reviewable(row.status) && !current.corrected) return false
   s.db
     .update(jobs)
     .set({ ...job.retry, retry: null })
@@ -116,9 +297,59 @@ async function readDocument(s: Store, file: string, url: string, preview = false
   return res.json()
 }
 
+const recognitionUrl = () => process.env.OCR_URL || 'http://127.0.0.1:8100'
+
+async function readUpload(s: Store, file: Upload, url: string): Promise<UploadReading> {
+  try {
+    const image = file.mime.startsWith('image/')
+    const raw = await readDocument(s, file.id, url, image)
+    // Only the sanitized invoice fields and the payment summary belong in storage.
+    const result = invoiceResult.parse(raw)
+    const payment =
+      image && !result.invoices.length
+        ? paymentDetails(invoicePreview.parse(raw).pages.flatMap((page) => page.rows))
+        : null
+    return { ...result, payment }
+  } catch (error) {
+    return { error: error instanceof TypeError ? '识别服务暂不可用' : '未能读取文件，请核对原件' }
+  }
+}
+
+export function uploadScanner(app: App, s: Store) {
+  const active = s.readingUploads
+  const url = recognitionUrl()
+  // The OCR service reads one document at a time. Keep queued file contents on disk.
+  let pending = Promise.resolve()
+  app.addHook('onClose', async () => pending)
+  return function scan(list: Upload[], retry = false) {
+    for (const file of list) {
+      if (!needsReading(file) || active.has(file.id)) continue
+      const staged = and(eq(files.id, file.id), isNull(files.item))
+      if (file.recognition) {
+        if (!retry || !('error' in file.recognition)) continue
+        s.db.update(files).set({ recognition: null }).where(staged).run()
+        file.recognition = null
+      }
+      active.add(file.id)
+      pending = pending
+        .then(async () => {
+          const recognition = await readUpload(s, file, url)
+          s.db.update(files).set({ recognition }).where(staged).run()
+        })
+        .catch((error) => console.error(error.message))
+        .finally(() => active.delete(file.id))
+    }
+  }
+}
+
 export async function runNext(s: Store, url: string) {
   const { db } = s
-  const job = db.select().from(jobs).where(eq(jobs.status, '排队')).orderBy(jobs.tries, jobs.id).get()
+  const job = db
+    .select()
+    .from(jobs)
+    .where(eq(jobs.status, '排队'))
+    .orderBy(jobs.tries, sql`${jobs}.rowid`)
+    .get()
   if (!job || cancelIfLocked(s, job)) return
   const tries = job.tries + 1
   if (
@@ -130,7 +361,8 @@ export async function runNext(s: Store, url: string) {
   )
     return
   try {
-    const { invoices, missed, ignored } = invoiceResult.parse(await readDocument(s, job.file, url))
+    const result = invoiceResult.parse(await readDocument(s, job.file, url))
+    const { invoices, missed } = result
     if (cancelIfLocked(s, job)) return
     if (
       job.original.length &&
@@ -142,15 +374,8 @@ export async function runNext(s: Store, url: string) {
         .run()
       return
     }
-    const error = missed.length ? `第 ${missed.join('、')} 页需复核` : !invoices.length ? '未识别发票' : ''
     db.update(jobs)
-      .set({
-        status: error || invoices.some((i) => !i.number || i.cents === null) ? '部分识别' : '已识别',
-        original: invoices,
-        error,
-        ignored,
-        retry: null,
-      })
+      .set({ ...invoiceReading(result), retry: null })
       .where(eq(jobs.id, job.id))
       .run()
   } catch (error) {
@@ -169,7 +394,7 @@ export async function runNext(s: Store, url: string) {
 }
 export function recognitionRoutes(app: App, s: Store, enabled: boolean) {
   const { db } = s
-  const url = process.env.OCR_URL || 'http://127.0.0.1:8100'
+  const url = recognitionUrl()
   if (enabled) {
     db.update(jobs).set({ status: '排队' }).where(eq(jobs.status, '识别中')).run()
     let pending: Promise<void> | undefined
@@ -190,11 +415,13 @@ export function recognitionRoutes(app: App, s: Store, enabled: boolean) {
   app.get('/api/admin/ocr/:id/preview', async (req, res) => {
     const job = required(
       db
-        .select({ file: jobs.file })
+        .select({ file: jobs.file, kind: files.kind })
         .from(jobs)
+        .innerJoin(files, eq(files.id, jobs.file))
         .where(eq(jobs.id, param(req)))
         .get(),
     )
+    check(job.kind !== '已清理', '原件已清理', 410)
     res.header('Cache-Control', 'no-store')
     try {
       return invoicePreview.parse(await readDocument(s, job.file, url, true))
@@ -211,6 +438,8 @@ export function recognitionRoutes(app: App, s: Store, enabled: boolean) {
         .get(),
     )
     check(file.item && file.kind === '凭证' && file.mime.startsWith('image/'), '请选择已提交的图片凭证', 400)
+    if (file.recognition && 'payment' in file.recognition && file.recognition.payment)
+      return { payment: file.recognition.payment }
     try {
       const { invoices, pages } = invoicePreview.parse(await readDocument(s, file.id, url, true))
       return { payment: invoices.length ? null : paymentDetails(pages.flatMap((page) => page.rows)) }
@@ -220,17 +449,23 @@ export function recognitionRoutes(app: App, s: Store, enabled: boolean) {
   })
   app.post('/api/admin/contests/:id/ocr/retry', async (req) =>
     db.transaction(() => {
-      const contest = competition(s, param(req))
-      check(!contest.archived && contest.expenses.mode !== '归档', '报销已归档', 409)
+      const contest = competition(s, path(req).id)
       const rows = db
-        .select({ job: jobs, status: items.status })
+        .select({ job: jobs, status: items.status, kind: files.kind })
         .from(jobs)
         .innerJoin(items, eq(items.id, jobs.item))
+        .innerJoin(files, eq(files.id, jobs.file))
         .where(and(eq(items.contest, contest.id), eq(items.type, 'expenses')))
         .all()
-      const ids: number[] = []
-      for (const { job, status } of rows) {
-        if (!reviewable(status) || job.corrected || ['排队', '识别中'].includes(job.status)) continue
+      const ids: string[] = []
+      for (const { job, status, kind } of rows) {
+        if (
+          kind === '已清理' ||
+          !reviewable(status) ||
+          job.corrected ||
+          ['排队', '识别中'].includes(job.status)
+        )
+          continue
         const retry = { status: job.status, error: job.error, tries: job.tries }
         db.update(jobs).set({ status: '排队', tries: 0, error: '', retry }).where(eq(jobs.id, job.id)).run()
         ids.push(job.id)
@@ -249,7 +484,7 @@ export function recognitionRoutes(app: App, s: Store, enabled: boolean) {
         .get(),
     )
     const row = required(db.select().from(items).where(eq(items.id, job.item)).get())
-    check(row.status !== '已作废' && competition(s, row.contest).expenses.mode !== '归档', '记录已锁定', 409)
+    check(row.status !== '已作废', '记录已锁定', 409)
     const { corrected, previous } = z
       .object({
         corrected: z
@@ -267,6 +502,7 @@ export function recognitionRoutes(app: App, s: Store, enabled: boolean) {
       )
       db.update(jobs).set({ corrected }).where(eq(jobs.id, job.id)).run()
     } else {
+      check(!row.data.files.find((file) => file.id === job.file)?.deleted, '原件已清理', 410)
       check(!['识别中', '排队'].includes(job.status), '任务已在队列中', 409)
       db.update(jobs).set({ status: '排队', tries: 0, error: '' }).where(eq(jobs.id, job.id)).run()
     }

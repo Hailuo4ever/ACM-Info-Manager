@@ -1,5 +1,5 @@
 import { hash, verify } from 'argon2'
-import { eq, and, gt, desc } from 'drizzle-orm'
+import { eq, and, gt, desc, sql } from 'drizzle-orm'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { id, label, text, z, type User } from '@club/shared'
@@ -91,17 +91,20 @@ export async function auth(app: App, s: Store, initial?: string) {
     return { ok: true }
   })
   app.get('/api/admin/settings', async (req) => ({
+    school: s.setting('school') || '',
+    tax: s.setting('tax') || '',
+    backup: s.setting('backup')?.replace(/失败[\s\S]*/, '失败') || '尚未备份',
     accounts: req.user.root
       ? db
           .select({ id: users.id, login: users.login, disabled: users.disabled, root: users.root })
           .from(users)
           .where(eq(users.deleted, false))
-          .orderBy(desc(users.root), users.id)
+          .orderBy(desc(users.root), sql`${users}.rowid`)
           .all()
       : [],
   }))
 
-  function updateAccount(actor: User, target: number, action: '启用' | '停用' | '删除') {
+  function updateAccount(actor: User, target: string, action: '启用' | '停用' | '删除') {
     check(actor.root && actor.id !== target)
     return db.transaction(() => {
       // Keep the actor ID for existing submissions and audit records, even if the login is reused.

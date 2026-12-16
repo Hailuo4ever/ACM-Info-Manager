@@ -5,31 +5,48 @@ import { Alert, Button, Card, Checkbox, Drawer, Form, Input, Modal, Select, Spac
 import { EyeOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons'
 import {
   cents,
+  estimate,
+  registrationLabels,
+  type ReviewRow,
+  type ReviewData,
+  type ReviewDetails,
+  type ReviewChange,
   certificateInfo,
   yuan,
   states,
   titles,
-  type Team,
+  type Registration,
   type Item,
   type Kind,
   type Contest,
   type Material,
 } from '@club/shared'
 import { api, perform, post, batchId } from './api'
-import { Editor, Listing, useBoard } from './admin-ui'
-import { Field, State, named, options, useLeaveWarning } from './ui'
+import { AdminData, Editor, Listing } from './admin-ui'
+import { DateInput, Field, State, named, options, useLeaveWarning } from './ui'
 import { FileViewer } from './FilePreview'
 import { Submission } from './Collection'
-import { BatchRecognition, estimate, PaymentDetails, Recognition } from './Recognition'
+import { BatchRecognition, PaymentDetails, Recognition } from './Recognition'
 import { MaterialPicker } from './MaterialPicker'
-import { ownerFields, ownerOptions } from './ownership'
+import { wholeTeam, ownerFields, ownerOptions, participant } from './ownership'
 import { AwardFields, AwardEditor } from './AwardInfo'
 
-function NewItem({ c, type, teams, close }: { c: Contest; type: Kind; teams: Team[]; close: () => void }) {
+function NewItem({
+  c,
+  type,
+  registrations,
+  people,
+  close,
+}: {
+  c: Contest
+  type: Kind
+  registrations: Registration[]
+  people: ReviewData['people']
+  close: () => void
+}) {
   const cancel = useRef<() => void>(null)
-  const { people } = useBoard(),
-    [team, set] = useState<number>()
-  const t = teams.find((t) => t.id === team)
+  const [registration, set] = useState<string>()
+  const t = registrations.find((t) => t.id === registration)
   return (
     <Modal
       open
@@ -40,12 +57,12 @@ function NewItem({ c, type, teams, close }: { c: Contest; type: Kind; teams: Tea
       maskClosable={false}
     >
       <Select
-        aria-label="选择参赛队伍"
+        aria-label={c.solo ? '选择参赛人' : '选择参赛队伍'}
         showSearch
         optionFilterProp="label"
         style={{ width: '100%' }}
-        placeholder="选择参赛队伍"
-        options={named(teams)}
+        placeholder={c.solo ? '选择参赛人' : '选择参赛队伍'}
+        options={named(registrationLabels(registrations, people))}
         onChange={set}
         disabled={!!t}
       />
@@ -53,7 +70,7 @@ function NewItem({ c, type, teams, close }: { c: Contest; type: Kind; teams: Tea
         <Submission
           ref={cancel}
           entry={c}
-          team={{ id: t.id, name: t.name, people: people.filter((p) => t.people.includes(p.id)) }}
+          registration={participant(t, people)}
           submitter={null}
           admin={{ contest: c.id, teachers: people.filter((p) => t.teachers.includes(p.id)) }}
           type={type}
@@ -64,7 +81,15 @@ function NewItem({ c, type, teams, close }: { c: Contest; type: Kind; teams: Tea
     </Modal>
   )
 }
-function AppendFiles({ award, save }: { award: boolean; save: (input: object) => Promise<void> }) {
+function AppendFiles({
+  contest,
+  award,
+  save,
+}: {
+  contest: string
+  award: boolean
+  save: (input: object) => Promise<void>
+}) {
   const [open, setOpen] = useState(false)
   const [batch, setBatch] = useState('')
   const [files, setFiles] = useState<Material[]>([])
@@ -116,7 +141,7 @@ function AppendFiles({ award, save }: { award: boolean; save: (input: object) =>
         }
       >
         <MaterialPicker
-          endpoint="admin"
+          endpoint={`admin/contests/${contest}`}
           batch={batch}
           award={award}
           files={files}
@@ -129,27 +154,52 @@ function AppendFiles({ award, save }: { award: boolean; save: (input: object) =>
     </>
   )
 }
+function Explanation({ note, issues, solo }: { note: string; issues?: string[]; solo: boolean }) {
+  if (!issues?.length) return note && <p>{note}</p>
+  return (
+    <div className="review-explanation">
+      <strong>{solo ? '参赛人' : '队员'}补充说明</strong>
+      <p>{note}</p>
+      <details>
+        <summary>提交时的识别提示</summary>
+        {issues.map((issue, index) => (
+          <small key={index}>{issue}</small>
+        ))}
+      </details>
+    </div>
+  )
+}
+
 function Check({
   c,
   item: v,
+  jobs: related,
+  people,
+  registrations,
   rows,
   close,
   show,
 }: {
   c: Contest
   item: Item
-  rows: Item[]
+  jobs: ReviewDetails['jobs']
+  people: ReviewData['people']
+  registrations: Registration[]
+  rows: ReviewRow[]
   close: () => void
-  show: (id: number) => void
+  show: (id: string) => void
 }) {
-  const { jobs, people, teams } = useBoard(),
-    [fileIndex, setFileIndex] = useState(0),
+  const [fileIndex, setFileIndex] = useState(() =>
+      Math.max(
+        0,
+        v.files.findIndex((f) => !f.deleted),
+      ),
+    ),
     file = v.files[fileIndex],
     index = rows.findIndex((r) => r.id === v.id)
   const viewer = useRef<HTMLDivElement>(null)
   const amountInput = useRef<InputRef>(null)
-  const related = jobs.filter((j) => j.item === v.id),
-    estimateData = estimate(related),
+  const estimateData = estimate(related),
     award = v.type === 'awards',
     job = related.find((j) => j.file === file.id)
   const otherIssues = related
@@ -166,11 +216,8 @@ function Check({
     [code, setCode] = useState(v.code),
     [date, setDate] = useState(v.date)
   const history = useQuery({
-    queryKey: ['history', v.id],
-    queryFn: () =>
-      api<{ time: string; actor: string; reason: string; status: string; before: Item }[]>(
-        `admin/items/${v.id}/history`,
-      ),
+    queryKey: ['admin', 'history', v.id, v.version],
+    queryFn: () => api<ReviewChange[]>(`admin/items/${v.id}/history`),
   })
   const dirty =
     amount !== initialAmount ||
@@ -182,7 +229,7 @@ function Check({
     info.note !== previous.note
   useLeaveWarning(dirty || saving)
   const stale = !saving && initial.version !== v.version
-  const writable = !stale && c[v.type].mode !== '归档' && v.status !== '已作废'
+  const writable = !stale && v.status !== '已作废'
   const editable = writable && !saving && v.status !== '已确认'
   const nextPending = index >= 0 ? rows.slice(index + 1).find((row) => row.status === '待核对') : undefined
   const subtotal = (estimateData.amount / 100).toFixed(2)
@@ -197,7 +244,7 @@ function Check({
     setAmountError('')
     setAmount(value)
   }
-  function leave(target?: Item) {
+  function leave(target?: ReviewRow) {
     if (saving) return
     const proceed = () => (target ? show(target.id) : close())
     if (!dirty) return proceed()
@@ -246,7 +293,7 @@ function Check({
       className="review-drawer"
       onClose={() => leave()}
       width={1180}
-      title={`#${v.id} · ${v.snapshot.team} · ${v.category}`}
+      title={`#${v.id} · ${v.snapshot.team ?? v.snapshot.owner} · ${v.category}`}
       extra={
         index >= 0 &&
         rows.length > 1 && (
@@ -276,37 +323,45 @@ function Check({
               </Editor>
               {v.status !== '已确认' && (
                 <>
-                  <AppendFiles award={award} save={(values) => review('待核对', values)} />
-                  <Editor<{ team: number; target: number; category: string; reason: string }>
+                  <AppendFiles contest={c.id} award={award} save={(values) => review('待核对', values)} />
+                  <Editor<{
+                    registration: string
+                    targets?: Record<string, string>
+                    category: string
+                    reason: string
+                  }>
                     title="修正归属或类别"
                     initial={{
-                      team: v.team,
-                      target: v.teacher ? -v.teacher : v.owner || 0,
+                      registration: v.registration,
+                      targets: {
+                        [v.registration]: v.teacher ? 'teacher/' + v.teacher : (v.owner ?? wholeTeam),
+                      },
                       category: v.category,
                     }}
-                    onSave={({ target, ...form }) =>
-                      review('待核对', {
-                        ...form,
-                        ...ownerFields(target),
-                      })
-                    }
+                    onSave={({ targets, ...form }) => {
+                      const target = registrations.find((r) => r.id === form.registration)!
+                      const owner =
+                        targets?.[form.registration] ??
+                        (target.kind === 'individual' ? target.member : wholeTeam)
+                      return review('待核对', { ...form, ...ownerFields(owner) })
+                    }}
                   >
-                    <Field name="team" label="队伍" need>
-                      <Select options={named(teams.filter((r) => r.contest === v.contest))} />
+                    <Field name="registration" label={c.solo ? '参赛人' : '队伍'} need>
+                      <Select
+                        showSearch
+                        optionFilterProp="label"
+                        options={named(registrationLabels(registrations, people))}
+                      />
                     </Field>
                     <Form.Item noStyle shouldUpdate>
                       {({ getFieldValue }) => {
-                        const t = teams.find((t) => t.id === getFieldValue('team'))
-                        if (!t) return null
+                        const t = registrations.find((t) => t.id === getFieldValue('registration'))
+                        if (!t || (t.kind === 'individual' && (!award || !t.teachers.length))) return null
                         return (
-                          <Field name="target" key={t.id} label="归属" need>
+                          <Field name={['targets', String(t.id)]} key={t.id} label="归属" need>
                             <Select
                               options={ownerOptions(
-                                {
-                                  id: t.id,
-                                  name: t.name,
-                                  people: people.filter((p) => t.people.includes(p.id)),
-                                },
+                                participant(t, people),
                                 award,
                                 null,
                                 people.filter((p) => t.teachers.includes(p.id)),
@@ -356,7 +411,7 @@ function Check({
             </div>
             <State value={v.status} />
           </div>
-          {v.note && <p>{v.note}</p>}
+          <Explanation solo={c.solo} note={v.note} issues={v.uploadIssues} />
           {!award ? (
             <>
               <h3>申报 {yuan(v.cents)}</h3>
@@ -423,12 +478,7 @@ function Check({
                 </label>
                 <label>
                   颁发日期
-                  <Input
-                    disabled={!editable}
-                    type="date"
-                    value={date}
-                    onChange={(e) => setDate(e.target.value)}
-                  />
+                  <DateInput disabled={!editable} value={date} onChange={(e) => setDate(e.target.value)} />
                 </label>
               </div>
             </>
@@ -455,24 +505,28 @@ function Check({
               }}
             >
               <span>{f.kind}</span>
-              <span>{f.name}</span>
-              <EyeOutlined aria-hidden />
+              <span>
+                {f.name}
+                {f.deleted && ' · 原件已清理'}
+              </span>
+              {!f.deleted && <EyeOutlined aria-hidden />}
             </button>
           ))}
           {v.additions.map((a) => (
-            <p key={a.time}>
-              补件 {a.time}　{a.note}
-            </p>
+            <div key={a.time}>
+              <small>补件 {a.time.replace('T', ' ')}</small>
+              <Explanation solo={c.solo} note={a.note} issues={a.uploadIssues} />
+            </div>
           ))}
           {!!history.data?.length && (
             <details className="review-history">
               <summary>材料变更记录（{history.data.length}）</summary>
-              {history.data.map((h, i) => (
-                <p key={i}>
+              {history.data.map((h) => (
+                <p key={h.id}>
                   {[h.time.replace('T', ' '), h.actor, h.status, h.reason].filter(Boolean).join(' · ')}
                   <small>
-                    {h.before.snapshot.team} · {h.before.snapshot.owner} · {h.before.category}{' '}
-                    {h.before.approved !== null && yuan(h.before.approved)}
+                    {[h.team, h.owner, h.category].filter(Boolean).join(' · ')}{' '}
+                    {h.approved !== null && yuan(h.approved)}
                   </small>
                 </p>
               ))}
@@ -500,39 +554,49 @@ function Check({
                 />
               </div>
             )}
-            {file.kind === '凭证' && /\.(png|jpe?g)$/i.test(file.name) && <PaymentDetails file={file.id} />}
+            {!file.deleted && file.kind === '凭证' && /\.(png|jpe?g)$/i.test(file.name) && (
+              <PaymentDetails file={file.id} />
+            )}
             <FileViewer key={file.id} file={file} admin />
           </div>
-          {job && <Recognition key={job.id} job={job} writable={writable && !saving} />}
+          {job && (
+            <Recognition key={job.id} job={job} deleted={file.deleted} writable={writable && !saving} />
+          )}
         </section>
       </div>
     </Drawer>
   )
 }
-export function ReviewList({
+function reviewInterval({ jobs }: Pick<ReviewData, 'jobs'>) {
+  return jobs.some((job) => ['排队', '识别中'].includes(job.status)) ? 3500 : 30000
+}
+export function ReviewList({ c, type }: { c: Contest; type: Kind }) {
+  return (
+    <AdminData<ReviewData> path={`contests/${c.id}/${type}`} interval={reviewInterval}>
+      {(data) => <ReviewTable c={c} type={type} {...data} />}
+    </AdminData>
+  )
+}
+function ReviewTable({
   c,
-  teams,
+  registrations,
   items,
   type,
-}: {
-  c: Contest
-  teams: Team[]
-  items: Item[]
-  type: Kind
-}) {
-  const { jobs } = useBoard(),
-    award = type === 'awards'
+  people,
+  jobs,
+}: ReviewData & { c: Contest; type: Kind }) {
+  const award = type === 'awards'
   const [params, setParams] = useSearchParams()
   const [adding, add] = useState(false),
-    [id, show] = useState<number>()
-  const team = teams.find((t) => t.id === Number(params.get('team')))?.id
+    [id, show] = useState<string>()
+  const registration = registrations.find((t) => t.id === params.get('registration'))?.id
   const status = states.find((s) => s === params.get('status'))
   const category = params.get('category') || undefined
   const abnormal = !award && params.has('issues')
   const [query, search] = useState('')
   const q = query.trim().toLowerCase()
-  const filtered = !!(q || team || category || status || abnormal)
-  const pendingOnly = status === '待核对' && !q && !team && !category && !abnormal
+  const filtered = !!(q || registration || category || status || abnormal)
+  const pendingOnly = status === '待核对' && !q && !registration && !category && !abnormal
   function clearFilters() {
     search('')
     setParams({ tab: type }, { replace: true })
@@ -543,25 +607,17 @@ export function ReviewList({
     else next.delete(key)
     setParams(next, { replace: true })
   }
-  const rows = items
-    .map((v) => {
-      const related = jobs.filter((j) => j.item === v.id),
-        result = estimate(related)
-      const issues = related.flatMap((j) => [...j.issues, j.corrected ? '' : j.error].filter(Boolean))
-      if (!award && !result.partial && result.amount !== v.cents) issues.push('金额差异')
-      return { ...v, result, issues: [...new Set(issues)] }
-    })
-    .filter(
-      (v) =>
-        (!team || v.team === team) &&
-        (!status || v.status === status) &&
-        (!category || category === v.category) &&
-        (!abnormal || v.issues.length) &&
-        [v.snapshot.owner, v.snapshot.team, v.snapshot.submitter, v.category, ...v.snapshot.names]
-          .join(' ')
-          .toLowerCase()
-          .includes(q),
-    )
+  const rows = items.filter(
+    (v) =>
+      (!registration || v.registration === registration) &&
+      (!status || v.status === status) &&
+      (!category || category === v.category) &&
+      (!abnormal || v.issues.length || v.explained) &&
+      [v.snapshot.owner, v.snapshot.team, v.snapshot.submitter, v.category, ...v.snapshot.names]
+        .join(' ')
+        .toLowerCase()
+        .includes(q),
+  )
   const current = items.find((v) => v.id === id)
   return (
     <Card
@@ -569,12 +625,8 @@ export function ReviewList({
       title={`${titles[type]} · ${filtered ? `${rows.length} / ` : ''}${items.length}`}
       extra={
         <Space wrap>
-          {!award && c.expenses.mode !== '归档' && <BatchRecognition key={c.id} contest={c.id} jobs={jobs} />}
-          <Button
-            type="primary"
-            onClick={() => add(true)}
-            disabled={c[type].mode === '归档' || !teams.length}
-          >
+          {!award && <BatchRecognition key={c.id} contest={c.id} jobs={jobs} />}
+          <Button type="primary" onClick={() => add(true)} disabled={!registrations.length}>
             管理员代录
           </Button>
         </Space>
@@ -582,7 +634,7 @@ export function ReviewList({
     >
       <div className="review-filters">
         <Input.Search
-          placeholder="提交人、归属或队名"
+          placeholder={c.solo ? '提交人、参赛人或类别' : '提交人、归属或队名'}
           aria-label="搜索材料"
           value={query}
           allowClear
@@ -592,11 +644,11 @@ export function ReviewList({
           allowClear
           showSearch
           optionFilterProp="label"
-          value={team}
-          aria-label="按队伍筛选"
-          placeholder="队伍"
-          options={named(teams)}
-          onChange={(v) => filter('team', v)}
+          value={registration}
+          aria-label={c.solo ? '按参赛人筛选' : '按队伍筛选'}
+          placeholder={c.solo ? '参赛人' : '队伍'}
+          options={named(registrationLabels(registrations, people))}
+          onChange={(v) => filter('registration', v)}
         />
         <Select
           allowClear
@@ -636,9 +688,9 @@ export function ReviewList({
         }
         columns={[
           { title: '编号', dataIndex: 'id' },
-          { title: '队伍', render: (_, v) => v.snapshot.team },
+          { title: '队伍', hidden: c.solo, render: (_, v) => v.snapshot.team },
           { title: '提交人', render: (_, v) => v.snapshot.submitter },
-          { title: '归属', render: (_, v) => v.snapshot.owner },
+          { title: c.solo ? (award ? '获奖对象' : '参赛人') : '归属', render: (_, v) => v.snapshot.owner },
           { title: award ? '奖项' : '类别', dataIndex: 'category' },
           { title: '获奖等级', hidden: !award, render: (_, v) => certificateInfo(v).level },
           { title: '获奖时间', hidden: !award, render: (_, v) => certificateInfo(v).date || '—' },
@@ -659,6 +711,7 @@ export function ReviewList({
                     {t}
                   </small>
                 ))}
+                {v.explained && <small>{c.solo ? '参赛人' : '队员'}已补充说明</small>}
               </div>
             ),
           },
@@ -673,7 +726,7 @@ export function ReviewList({
             fixed: 'right',
             render: (_, v) => (
               <Space>
-                {award && v.status === '已确认' && c.awards.mode !== '归档' && <AwardEditor item={v} />}
+                {award && v.status === '已确认' && <AwardEditor item={v} />}
                 <Button onClick={() => show(v.id)}>查看核对</Button>
               </Space>
             ),
@@ -682,11 +735,11 @@ export function ReviewList({
         card={(v) => (
           <div className="review-summary">
             <div>
-              <strong>{v.snapshot.team}</strong>
+              <strong>{v.snapshot.team ?? v.snapshot.owner}</strong>
               <State value={v.status} />
             </div>
             <div className="review-owner">
-              <span>{v.snapshot.owner}</span>
+              {!c.solo && <span>{v.snapshot.owner}</span>}
               <span>{v.category}</span>
               {award && (
                 <span>
@@ -700,6 +753,7 @@ export function ReviewList({
               )}
             </div>
             {!!v.issues.length && <small className="danger">{v.issues.join(' · ')}</small>}
+            {v.explained && <small>{c.solo ? '参赛人' : '队员'}已补充说明</small>}
             <div>
               {!award && (
                 <span>
@@ -707,15 +761,30 @@ export function ReviewList({
                   {v.approved !== null && <small>核定 {yuan(v.approved)}</small>}
                 </span>
               )}
-              {award && v.status === '已确认' && c.awards.mode !== '归档' && <AwardEditor item={v} />}
+              {award && v.status === '已确认' && <AwardEditor item={v} />}
               <Button onClick={() => show(v.id)}>查看核对</Button>
             </div>
           </div>
         )}
       />
-      {adding && <NewItem c={c} type={type} teams={teams} close={() => add(false)} />}
+      {adding && (
+        <NewItem c={c} type={type} registrations={registrations} people={people} close={() => add(false)} />
+      )}
       {current && (
-        <Check key={current.id} item={current} c={c} rows={rows} close={() => show(undefined)} show={show} />
+        <AdminData<ReviewDetails> path={`items/${current.id}`} interval={reviewInterval}>
+          {(detail) => (
+            <Check
+              key={current.id}
+              {...detail}
+              people={people}
+              registrations={registrations}
+              c={c}
+              rows={rows}
+              close={() => show(undefined)}
+              show={show}
+            />
+          )}
+        </AdminData>
       )}
     </Card>
   )

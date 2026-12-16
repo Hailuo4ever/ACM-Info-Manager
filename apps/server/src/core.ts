@@ -5,8 +5,10 @@ import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 import { eq } from 'drizzle-orm'
-import { localTime, type User } from '@club/shared'
+import { localTime, randomId, type User } from '@club/shared'
 import * as tables from './schema.ts'
+import { renameUploads } from './filenames.ts'
+import { recoverPendingFiles } from './pending-files.ts'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 
 export function check(ok: unknown, message = '没有操作权限', status = 403): asserts ok {
@@ -39,6 +41,7 @@ export function open(dir: string) {
 }
 function initialize(dir: string, key: Buffer, sqlite: Database.Database) {
   sqlite.pragma('journal_mode = WAL')
+  sqlite.function('random_id', randomId)
   const db = drizzle(sqlite, { schema: tables })
   sqlite.pragma('foreign_keys = OFF')
   migrate(db, { migrationsFolder: join(import.meta.dirname, '../migrations') })
@@ -72,7 +75,21 @@ function initialize(dir: string, key: Buffer, sqlite: Database.Database) {
   }
   if (!setting('key')) set('key', digest(key))
   check(setting('key') === digest(key), 'field.key 与数据库不匹配', 500)
-  return { db, sqlite, dir, log, encrypt, decrypt, setting, set }
+  sqlite.transaction(() => recoverPendingFiles(dir, sqlite)).immediate()
+  const renameScope = setting('renameUploads')
+  if (renameScope) renameUploads(sqlite, renameScope === '1')
+  return {
+    db,
+    sqlite,
+    dir,
+    log,
+    encrypt,
+    decrypt,
+    setting,
+    set,
+    activeArchives: 0,
+    readingUploads: new Set<string>(),
+  }
 }
 export type Store = ReturnType<typeof open>
 export type App = FastifyInstance
@@ -82,4 +99,4 @@ declare module 'fastify' {
   }
 }
 export const path = (req: FastifyRequest) => req.params as Record<string, string>
-export const param = (req: FastifyRequest) => Number((req.params as { id: string }).id)
+export const param = (req: FastifyRequest) => path(req).id

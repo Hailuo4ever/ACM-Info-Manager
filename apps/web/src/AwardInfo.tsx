@@ -1,9 +1,9 @@
 import { useRef } from 'react'
 import { AutoComplete, Form, Input } from 'antd'
-import { certificateInfo, type AwardInfo, type Item } from '@club/shared'
+import { certificateInfo, type AwardInfo, type ReviewRow } from '@club/shared'
 import { Editor } from './admin-ui'
 import { post } from './api'
-import { options } from './ui'
+import { DateInput, options } from './ui'
 
 export function AwardFields({
   value,
@@ -32,8 +32,7 @@ export function AwardFields({
       </label>
       <label>
         获奖时间
-        <Input
-          type="date"
+        <DateInput
           disabled={disabled}
           value={value.date}
           onChange={(e) => onChange?.({ ...value, date: e.target.value })}
@@ -52,7 +51,7 @@ export function AwardFields({
   )
 }
 
-export function AwardEditor({ item }: { item: Item }) {
+export function AwardEditor({ item }: { item: ReviewRow }) {
   const version = useRef(item.version)
   return (
     <Editor<{ award: AwardInfo }>
@@ -64,7 +63,7 @@ export function AwardEditor({ item }: { item: Item }) {
       onSave={({ award }) => post(`admin/items/${item.id}/award`, { version: version.current, award })}
     >
       <p>
-        {item.snapshot.team} ·{' '}
+        {item.snapshot.team && `${item.snapshot.team} · `}
         {item.owner || item.teacher ? item.snapshot.owner : item.snapshot.names.join('、')} · {item.category}
       </p>
       <Form.Item name="award" noStyle>

@@ -1,19 +1,39 @@
-import type { PublicTeam } from '@club/shared'
+import type { NamedPerson, Registration, PublicRegistration } from '@club/shared'
 
-// Positive values select members, negative values select teachers, zero selects the whole team.
-export function ownerFields(value: number) {
-  return { owner: value > 0 ? value : null, teacher: value < 0 ? -value : null }
+export const wholeTeam = 'team'
+export function ownerFields(value: string) {
+  if (value.startsWith('teacher/')) return { owner: null, teacher: value.slice('teacher/'.length) }
+  return { owner: value === wholeTeam ? null : value, teacher: null }
+}
+
+export function participant(r: Registration, people: NamedPerson[]): PublicRegistration {
+  if (r.kind === 'individual') return { kind: r.kind, id: r.id, name: r.name, member: r.member }
+  return {
+    kind: r.kind,
+    id: r.id,
+    name: r.name,
+    people: r.people.map((id) => ({ id, name: r.aliases[id] || people.find((p) => p.id === id)!.name })),
+  }
 }
 
 export function ownerOptions(
-  team: PublicTeam,
+  registration: PublicRegistration,
   award: boolean,
-  submitter: number | null,
-  teachers: PublicTeam['people'] = [],
+  submitter: string | null,
+  teachers: NamedPerson[] = [],
 ) {
+  const students =
+    registration.kind === 'individual'
+      ? [{ value: registration.member, label: registration.name }]
+      : [
+          { value: wholeTeam, label: award ? `团队证书 · ${registration.name}` : '全队公共' },
+          ...registration.people.map((p) => ({
+            value: p.id,
+            label: p.name + (p.id === submitter ? '（本人）' : ''),
+          })),
+        ]
   return [
-    { value: 0, label: award ? `团队证书 · ${team.name}` : '全队公共' },
-    ...team.people.map((p) => ({ value: p.id, label: p.name + (p.id === submitter ? '（本人）' : '') })),
-    ...(award ? teachers.map((p) => ({ value: -p.id, label: `指导老师 · ${p.name}` })) : []),
+    ...students,
+    ...(award ? teachers.map((p) => ({ value: 'teacher/' + p.id, label: `指导老师 · ${p.name}` })) : []),
   ]
 }

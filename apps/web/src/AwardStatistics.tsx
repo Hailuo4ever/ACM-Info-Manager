@@ -2,25 +2,24 @@ import { useState } from 'react'
 import { Button, Dropdown, Input, Modal, Select, message } from 'antd'
 import { CopyOutlined, DownloadOutlined } from '@ant-design/icons'
 import { Link, useSearchParams } from 'react-router-dom'
-import { awardColumns, awardStatistics, certificateInfo } from '@club/shared'
-import { Heading, useBoard } from './admin-ui'
+import { awardColumns, type AwardReport } from '@club/shared'
+import { AdminData, Heading } from './admin-ui'
 import { named, options } from './ui'
 
 export function AwardStatistics() {
-  const board = useBoard()
+  const [params] = useSearchParams()
+  return (
+    <AdminData<AwardReport> path={`award-statistics/rows?${params}`}>
+      {(report) => <StatisticsTable {...report} />}
+    </AdminData>
+  )
+}
+function StatisticsTable({ contests, years, levels, rows, count }: AwardReport) {
   const [params, setParams] = useSearchParams()
   const [manual, setManual] = useState('')
   const year = params.get('year') || undefined
   const contest = params.get('contest') || undefined
   const level = params.get('level') || undefined
-  const awards = board.items.filter(
-    (item) => item.type === 'awards' && item.status === '已确认' && !item.teacher,
-  )
-  const years = [...new Set(awards.map((item) => certificateInfo(item).date.slice(0, 4)).filter(Boolean))]
-    .sort()
-    .reverse()
-  const levels = [...new Set(board.contests.map((c) => c.level).filter(Boolean))]
-  const { rows, count } = awardStatistics(board, { year, contest, level })
   const missing = new Set<string>()
   for (const { values } of rows) {
     values.forEach((value, i) => {
@@ -104,8 +103,8 @@ export function AwardStatistics() {
             allowClear
             aria-label="选择比赛"
             placeholder="全部比赛"
-            value={contest ? Number(contest) : undefined}
-            options={named(board.contests)}
+            value={contest}
+            options={named(contests)}
             onChange={(v) => filter('contest', v)}
           />
           <span>
@@ -126,12 +125,14 @@ export function AwardStatistics() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map(({ item, values }) => (
+                {rows.map(({ contest: contestId, registration, values }) => (
                   <tr key={String(values[1])}>
                     {values.map((value, i) => (
                       <td key={i} className={!value && i > 0 && i < 13 ? 'missing' : undefined}>
                         {i === 4 ? (
-                          <Link to={`/contests/${item.contest}?tab=awards&status=已确认&team=${item.team}`}>
+                          <Link
+                            to={`/contests/${contestId}?tab=awards&status=已确认&registration=${registration}`}
+                          >
                             {value}
                           </Link>
                         ) : (

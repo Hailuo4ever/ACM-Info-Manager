@@ -12,33 +12,42 @@ import {
 import {
   defaultCategories,
   defaultPrizes,
-  progress,
-  total,
   types,
   titles,
   state,
   yuan,
   type Contest,
-  type Team,
+  type ContestCounts,
+  type ContestSummary,
   type Kind,
-  type Item,
 } from '@club/shared'
-import { Editor, useBoard } from './admin-ui'
-import { Field, options, State } from './ui'
+import { AdminData, Editor } from './admin-ui'
+import { DateInput, Field, options, State } from './ui'
 import { post } from './api'
+import { ContestTags, ManageTags, TagField } from './ContestTags'
 
-export function ContestForm({ item }: { item?: Contest }) {
+export function ContestForm({
+  item,
+  organizers,
+  registered,
+}: {
+  item?: Contest
+  organizers: string[]
+  registered?: boolean
+}) {
   const nav = useNavigate()
-  const { contests } = useBoard()
-  const organizers = [...new Set(contests.map((c) => c.organizer).filter(Boolean))]
   return (
     <Editor
       title={item ? '编辑比赛' : '新建比赛'}
-      button={item ? {} : { type: 'primary', icon: <PlusOutlined /> }}
+      button={item ? {} : { type: 'primary', icon: <PlusOutlined aria-hidden /> }}
       width={680}
-      initial={item || { categories: defaultCategories, prizes: defaultPrizes, solo: false }}
+      initial={
+        item
+          ? { ...item, tagIds: item.tags.map((t) => t.id) }
+          : { categories: defaultCategories, prizes: defaultPrizes, solo: false }
+      }
       onSave={async (v) => {
-        const r = await post<{ id: number }>('admin/contests', { ...v, id: item?.id })
+        const r = await post<{ id: string }>('admin/contests', { ...v, id: item?.id })
         if (!item) nav(`/contests/${r.id}`)
       }}
     >
@@ -64,18 +73,23 @@ export function ContestForm({ item }: { item?: Contest }) {
             placeholder="选择或输入级别"
           />
         </Field>
-        <Field name="series" label="赛事系列" />
+        <TagField />
         <Field name="start" label="开始日期（选填）">
-          <Input type="date" />
+          <DateInput />
         </Field>
         {item?.end && (
           <Field name="end" label="结束日期">
-            <Input type="date" />
+            <DateInput />
           </Field>
         )}
         <Field label="地点" name="location" />
-        <Form.Item name="solo" valuePropName="checked" label="比赛形式">
-          <Checkbox>个人赛</Checkbox>
+        <Form.Item
+          name="solo"
+          valuePropName="checked"
+          label="比赛形式"
+          extra={registered ? '已有参赛者，比赛形式已锁定' : undefined}
+        >
+          <Checkbox disabled={registered}>个人赛</Checkbox>
         </Form.Item>
       </div>
       <Field name="categories" need label="报销类别（回车添加）">
@@ -90,21 +104,25 @@ export function ContestForm({ item }: { item?: Contest }) {
     </Editor>
   )
 }
-export function status(c: Contest) {
-  return c.archived ? '已归档' : types.some((k) => state(c[k]) === '收集中') ? '收集中' : '已截止'
+export function status(c: Pick<ContestSummary, Kind>) {
+  return types.some((k) => state(c[k]) === '收集中') ? '收集中' : '已截止'
 }
 
-export function Overview({ c, teams, items }: { c: Contest; teams: Team[]; items: Item[] }) {
-  const people = teams.flatMap((t) => t.people).length
-  const missing = teams.flatMap((t) => progress(t, items).missing).length
+export function Overview({
+  c,
+  counts,
+}: {
+  c: Pick<ContestSummary, 'name' | 'id' | 'solo' | Kind>
+  counts: ContestCounts
+}) {
   const stats: [Kind, number, number, string][] = [
-    ['expenses', people - missing, people, '人'],
-    ['awards', teams.filter((t) => t.progress !== '收集中').length, teams.length, '队'],
+    ['expenses', counts.submitted, counts.members, '人'],
+    ['awards', counts.awardsDone, counts.registrations, c.solo ? '人' : '队'],
   ]
   return (
     <div className="overview">
       {stats.map(([kind, done, count, unit]) => {
-        const pending = items.filter((v) => v.type === kind && v.status === '待核对').length
+        const pending = counts.pending[kind]
         const path = `/contests/${c.id}?tab=${kind}`
         return (
           <section key={kind}>
@@ -174,18 +192,32 @@ function Balloon({ color, tilt }: { color: string; tilt: number }) {
 }
 
 export function ContestList() {
+  return (
+    <AdminData<ContestSummary[]> path="contests" interval={30000}>
+      {(contests) => <Meetings contests={contests} />}
+    </AdminData>
+  )
+}
+function Meetings({ contests }: { contests: ContestSummary[] }) {
   const navigate = useNavigate()
-  const { contests, teams, items } = useBoard()
+  const organizers = [...new Set(contests.map((c) => c.organizer).filter(Boolean))]
   const [query, search] = useState('')
   const [year, setYear] = useState<string>()
-  const [series, setSeries] = useState<string>()
+  const [selectedTags, setTags] = useState<string[]>([])
+  const tags = [...new Map(contests.flatMap((c) => c.tags).map((t) => [t.id, t])).values()].sort(
+    (a, b) => a.position - b.position,
+  )
+  const activeTags = tags.filter((tag) => selectedTags.includes(tag.id)).map((tag) => tag.id)
+  function toggleTag(id: string) {
+    setTags(activeTags.includes(id) ? activeTags.filter((tag) => tag !== id) : [...activeTags, id])
+  }
   const [filter, choose] = useState('全部')
   const list = contests
     .filter(
       (c) =>
-        c.name.toLowerCase().includes(query.trim().toLowerCase()) &&
+        [c.name, c.id].some((value) => value.toLowerCase().includes(query.trim().toLowerCase())) &&
         (!year || c.start.startsWith(year)) &&
-        (!series || c.series === series) &&
+        activeTags.every((id) => c.tags.some((t) => t.id === id)) &&
         (filter === '全部' || status(c) === filter),
     )
     .sort(
@@ -197,16 +229,19 @@ export function ContestList() {
       <>
         <div className="heading">
           <h1>比赛管理</h1>
-          <ContestForm />
+          <Space wrap>
+            <ManageTags />
+            <ContestForm organizers={organizers} />
+          </Space>
         </div>
         <div className="welcome">
           <div className="flight-art" aria-hidden="true" />
           <h2>还没有比赛</h2>
-          <p>新建比赛并编排队伍后，就可以向队员收集报销材料和获奖证书。</p>
+          <p>新建比赛并添加参赛者后，即可收集报销材料和获奖证书。</p>
         </div>
       </>
     )
-  const pending = items.filter((v) => v.status === '待核对')
+  const pending = (type: Kind) => contests.reduce((n, c) => n + c.counts.pending[type], 0)
   const stats = [
     {
       label: '收集中的比赛',
@@ -217,14 +252,14 @@ export function ContestList() {
     },
     {
       label: '报销待核对',
-      count: pending.filter((v) => v.type === 'expenses').length,
+      count: pending('expenses'),
       unit: '组',
       color: 'var(--gold)',
       tilt: 5,
     },
     {
       label: '证书待核对',
-      count: pending.filter((v) => v.type === 'awards').length,
+      count: pending('awards'),
       unit: '份',
       color: 'var(--red)',
       tilt: 15,
@@ -236,8 +271,9 @@ export function ContestList() {
         <div className="heading">
           <h1>比赛管理</h1>
           <Space wrap>
+            <ManageTags onDelete={(id) => setTags(activeTags.filter((t) => t !== id))} />
             <Button onClick={() => navigate('/contests/statistics')}>获奖统计</Button>
-            <ContestForm />
+            <ContestForm organizers={organizers} />
           </Space>
         </div>
         <dl className="totals">
@@ -259,14 +295,14 @@ export function ContestList() {
         <Segmented
           aria-label="收集状态"
           value={filter}
-          options={['全部', '收集中', '已截止', '已归档']}
+          options={['全部', '收集中', '已截止']}
           onChange={choose}
         />
         <Input
           allowClear
           prefix={<SearchOutlined />}
-          aria-label="搜索比赛名称"
-          placeholder="搜索比赛名称"
+          aria-label="搜索比赛名称或编号"
+          placeholder="搜索比赛名称或编号"
           value={query}
           onChange={(e) => search(e.target.value)}
         />
@@ -280,17 +316,21 @@ export function ContestList() {
           onChange={setYear}
         />
         <Select
-          aria-label="赛事系列"
-          placeholder="赛事系列"
+          aria-label="按比赛分组筛选"
+          placeholder="全部分组"
+          mode="multiple"
+          showSearch
+          optionFilterProp="label"
+          maxTagCount="responsive"
           allowClear
-          options={options([...new Set(contests.map((c) => c.series).filter(Boolean))])}
-          onChange={setSeries}
+          value={activeTags}
+          options={tags.map((t) => ({ value: t.id, label: t.name }))}
+          onChange={setTags}
         />
       </div>
       {!list.length && <p className="no-matches">没有符合条件的比赛</p>}
       {list.map((c) => {
-        const lineup = teams.filter((t) => t.contest === c.id)
-        const rows = items.filter((v) => v.contest === c.id)
+        const { counts } = c
         const url = `/contests/${c.id}`
         return (
           <article key={c.id} className="meeting">
@@ -298,22 +338,25 @@ export function ContestList() {
               <h2>
                 <Link to={url}>{c.name}</Link>
               </h2>
+              <ContestTags tags={c.tags} toggle={toggleTag} selected={activeTags} />
               {(c.start || c.location) && (
                 <span>
                   <CalendarOutlined /> {[c.start, c.location].filter(Boolean).join(' · ')}
                 </span>
               )}
               <small>
-                <span>{lineup.length} 支队伍</span>
-                <span>{lineup.flatMap((t) => t.people).length} 名队员</span>
-                <span>{new Set(lineup.flatMap((t) => t.teachers)).size} 位老师</span>
+                <span>{c.solo ? '个人赛' : `${counts.registrations} 支队伍`}</span>
+                <span>
+                  {counts.members} {c.solo ? '名参赛人' : '名队员'}
+                </span>
+                <span>{counts.teachers} 位老师</span>
               </small>
             </div>
-            <Overview c={c} teams={lineup} items={rows} />
+            <Overview c={c} counts={counts} />
             <div className="event-actions">
               <div>
                 <span>已核定</span>
-                <b>{yuan(total(rows))}</b>
+                <b>{yuan(counts.approved)}</b>
               </div>
               <div>
                 <Typography.Text

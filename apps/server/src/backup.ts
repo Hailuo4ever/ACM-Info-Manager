@@ -14,6 +14,8 @@ import { join } from 'node:path'
 import archiver from 'archiver'
 import AdmZip from 'adm-zip'
 import Database from 'better-sqlite3'
+import { fileId } from '@club/shared'
+import { ne } from 'drizzle-orm'
 import { files } from './schema.ts'
 import { check, digest, secret, type Store, open, readKey } from './core.ts'
 import { filePath } from './attachments.ts'
@@ -27,15 +29,17 @@ export async function backup(s: Store, beforeRestore = false) {
   const writing = pipeline(zip, createWriteStream(name + '.partial'))
   zip.file(tmp, { name: 'club.sqlite' })
   zip.append('collection-1', { name: 'version' })
-  for (const f of s.db.select().from(files).all()) {
+  for (const f of s.db.select({ id: files.id }).from(files).where(ne(files.kind, '已清理')).all()) {
     if (beforeRestore && !existsSync(filePath(s, f.id))) continue
     zip.file(filePath(s, f.id), { name: `uploads/${f.id}` })
   }
+  s.activeArchives++
   try {
     await Promise.all([zip.finalize(), writing])
     renameSync(name + '.partial', name)
     return name
   } finally {
+    s.activeArchives--
     unlinkSync(tmp)
   }
 }
@@ -84,9 +88,12 @@ export async function restore(source: Store | string, path: string) {
         fingerprint,
       '请提供原 field.key',
     )
-    const rows = incoming.prepare('select id,digest from files').all() as { id: string; digest: string }[]
+    const rows = incoming.prepare("select id,digest from files where kind <> '已清理'").all() as {
+      id: string
+      digest: string
+    }[]
     for (const item of rows) {
-      check(/^[0-9a-f]{64}$/.test(item.id))
+      check(fileId.safeParse(item.id).success)
       const data = zip.readFile(`uploads/${item.id}`)
       check(data && digest(data) === item.digest, '附件缺失或损坏')
     }

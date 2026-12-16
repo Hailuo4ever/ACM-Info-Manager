@@ -22,6 +22,69 @@
       "when": 1797331258023,
       "tag": "0002_admin_deletion",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797331258024,
+      "tag": "0003_contest_documents",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797331258025,
+      "tag": "0004_upload_recognition",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797331258026,
+      "tag": "0005_contest_serials",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797331258027,
+      "tag": "0006_lowercase_contest_ids",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797331258028,
+      "tag": "0007_unprefixed_contest_ids",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797331258029,
+      "tag": "0008_registrations",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797331258030,
+      "tag": "0009_teams_and_contest_tags",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1797331258031,
+      "tag": "0010_team_identity_and_tag_order",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1797331258032,
+      "tag": "0011_random_ids",
+      "breakpoints": true
     }
   ]
 }

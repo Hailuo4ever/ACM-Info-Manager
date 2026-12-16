@@ -1,12 +1,13 @@
 import { useState, type Dispatch, type SetStateAction } from 'react'
 import { Button, Space, Tooltip } from 'antd'
 import { DeleteOutlined, SwapOutlined, CloudUploadOutlined, LoadingOutlined } from '@ant-design/icons'
-import type { Attachment, Material } from '@club/shared'
+import { yuan, type Attachment, type Material, type MaterialCheck } from '@club/shared'
 import { api } from './api'
 import { FilePreview } from './FilePreview'
 
 type Kind = Material['kind']
 type Failure = { file: File; kind: Kind; error: string }
+const visibleName = (file: Material) => file.name.replace(/^(发票|凭证)_/, file.kind + '_')
 export const materialKinds = (award: boolean): Kind[] => (award ? ['证书'] : ['发票', '凭证'])
 export function MaterialPicker({
   files,
@@ -18,6 +19,7 @@ export function MaterialPicker({
   batch,
   award,
   missing = [],
+  checks = [],
 }: {
   files: Material[]
   change: Dispatch<SetStateAction<Material[]>>
@@ -28,6 +30,7 @@ export function MaterialPicker({
   batch: string
   award: boolean
   missing?: Kind[]
+  checks?: MaterialCheck[]
 }) {
   const [active, setActive] = useState<{ kind: Kind; name: string; index: number; total: number }>()
   const [errors, setErrors] = useState<Failure[]>([])
@@ -62,7 +65,8 @@ export function MaterialPicker({
           if (!/\.(pdf|jpe?g|png)$/i.test(file.name)) throw Error('请选择 PDF、JPG 或 PNG')
           const data = new FormData()
           data.append('file', file)
-          const attachment = await api<Attachment>(`${endpoint}/uploads?batch=${batch}`, data)
+          const params = new URLSearchParams({ batch, kind })
+          const attachment = await api<Attachment>(`${endpoint}/uploads?${params}`, data)
           change((old) => [...old, { ...attachment, kind }])
         } catch (error) {
           failed.push({ kind, file, error: error instanceof Error ? error.message : '上传失败' })
@@ -158,39 +162,43 @@ export function MaterialPicker({
                   </Space>
                 </div>
               ))}
-            {added.map((f) => (
-              <div className="material" key={f.id}>
-                <div>
-                  <FilePreview file={f} batch={batch} admin={endpoint === 'admin'} />
-                  {!award && (
-                    <Tooltip title={`移到${other}`}>
-                      <Button
-                        type="text"
-                        disabled={disabled}
-                        aria-label={`移到${other} ${f.name}`}
-                        icon={<SwapOutlined />}
-                        onClick={() =>
-                          change((old) =>
-                            old.map((v) => (v.id === f.id ? { id: v.id, name: v.name, kind: other } : v)),
-                          )
-                        }
-                      />
-                    </Tooltip>
-                  )}
-                  <Button
-                    disabled={disabled}
-                    type="text"
-                    danger
-                    aria-label={`移除${f.name}`}
-                    icon={<DeleteOutlined />}
-                    onClick={() => remove(f)}
-                  />
+            {added.map((f) => {
+              const name = visibleName(f)
+              return (
+                <div className="material" key={f.id}>
+                  <div>
+                    <FilePreview file={{ ...f, name }} batch={batch} admin={endpoint.startsWith('admin/')} />
+                    {!award && (
+                      <Tooltip title={`移到${other}`}>
+                        <Button
+                          type="text"
+                          disabled={disabled}
+                          aria-label={`移到${other} ${name}`}
+                          icon={<SwapOutlined />}
+                          onClick={() =>
+                            change((old) =>
+                              old.map((v) => (v.id === f.id ? { id: v.id, name: v.name, kind: other } : v)),
+                            )
+                          }
+                        />
+                      </Tooltip>
+                    )}
+                    <Button
+                      disabled={disabled}
+                      type="text"
+                      danger
+                      aria-label={`移除${name}`}
+                      icon={<DeleteOutlined />}
+                      onClick={() => remove(f)}
+                    />
+                  </div>
+                  <Reading check={checks.find((result) => result.id === f.id)} />
                 </div>
-              </div>
-            ))}
+              )
+            })}
             {latest?.file.kind === kind && (
               <div className="removed-file" role="status">
-                <span>已移除 {latest.file.name}</span>
+                <span>已移除 {visibleName(latest.file)}</span>
                 <Button size="small" type="link" disabled={disabled} onClick={undo}>
                   撤销移除
                 </Button>
@@ -200,5 +208,29 @@ export function MaterialPicker({
         )
       })}
     </div>
+  )
+}
+
+function Reading({ check }: { check?: MaterialCheck }) {
+  if (!check) return null
+  if (check.pending)
+    return (
+      <small role="status">
+        <LoadingOutlined /> 识别中
+      </small>
+    )
+  return (
+    <small className="material-reading">
+      {check.cents !== null && (
+        <strong>
+          {check.kind === '发票' ? '票面' : '实付'} {yuan(check.cents)}
+        </strong>
+      )}
+      {check.issues.map((issue) => (
+        <span className="danger" key={issue}>
+          {issue}
+        </span>
+      ))}
+    </small>
   )
 }

@@ -1,28 +1,28 @@
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, sql } from 'drizzle-orm'
 import type { FastifyRequest, FastifyReply } from 'fastify'
-import { localTime, z, label, type Team } from '@club/shared'
+import { localTime, z, label, type Registration } from '@club/shared'
 import { cookie } from './auth.ts'
 import { check, required, secret, digest, param, type Store, type App } from './core.ts'
 import { competition } from './contests.ts'
 import { receipts, items, unpack } from './schema.ts'
 
-const receiptName = (id: number) => `collection_${id}`
-export const remember = (res: FastifyReply, id: number, token: string) =>
+const receiptName = (id: string) => `collection_${id}`
+export const remember = (res: FastifyReply, id: string, token: string) =>
   res.setCookie(receiptName(id), token, { ...cookie, maxAge: 365 * 86400 })
 export function hasReceipt(req: FastifyRequest, r: typeof receipts.$inferSelect) {
   return digest(req.cookies[receiptName(r.id)] || '') === r.token
 }
-export function authorize(s: Store, req: FastifyRequest, rid: number) {
+export function authorize(s: Store, req: FastifyRequest, rid: string) {
   const receipt = required(s.db.select().from(receipts).where(eq(receipts.id, rid)).get())
   check(hasReceipt(req, receipt), '请使用对应的私密回执')
   return receipt
 }
 
-export function receiptForSubmitter(s: Store, req: FastifyRequest, t: Team, submitter: number) {
+export function receiptForSubmitter(s: Store, req: FastifyRequest, t: Registration, submitter: string) {
   const known = s.db
     .select()
     .from(receipts)
-    .where(and(eq(receipts.team, t.id), eq(receipts.submitter, submitter)))
+    .where(and(eq(receipts.registration, t.id), eq(receipts.submitter, submitter)))
     .all()
     .find((r) => hasReceipt(req, r))
   const token = known ? req.cookies[receiptName(known.id)]! : secret()
@@ -30,7 +30,13 @@ export function receiptForSubmitter(s: Store, req: FastifyRequest, t: Team, subm
     known?.id ??
     s.db
       .insert(receipts)
-      .values({ contest: t.contest, team: t.id, submitter, token: digest(token), created: localTime() })
+      .values({
+        contest: t.contest,
+        registration: t.id,
+        submitter,
+        token: digest(token),
+        created: localTime(),
+      })
       .returning()
       .get().id
   return { id, token }
@@ -56,7 +62,7 @@ export function receiptRoutes(app: App, s: Store) {
       .select()
       .from(items)
       .where(eq(items.receipt, r.id))
-      .orderBy(desc(items.id))
+      .orderBy(desc(sql`${items}.rowid`))
       .all()
       .map(unpack)
     const first = required(rows[0])

@@ -2,7 +2,7 @@ import { lazy, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Form, Input, Result } from 'antd'
 import { UserOutlined, LockOutlined, ArrowRightOutlined, TeamOutlined } from '@ant-design/icons'
-import type { Board } from '@club/shared'
+import type { User } from '@club/shared'
 import { api, client } from './api'
 import { Brand, ThemeButton } from './appearance'
 import { DeferredPage, PageLoading, required } from './ui'
@@ -18,7 +18,8 @@ function Login() {
     setError('')
     try {
       await api('auth/login', credentials)
-      await client.invalidateQueries()
+      client.removeQueries({ queryKey: ['admin'] })
+      await client.invalidateQueries({ queryKey: ['session'] })
     } catch (e) {
       setError(e instanceof Error ? e.message : '登录失败，请重试')
     } finally {
@@ -58,7 +59,7 @@ function Login() {
             </Form>
             <div className="login-note">
               <TeamOutlined />
-              队员请通过比赛专属链接提交材料
+              参赛者请通过比赛专属链接提交材料
             </div>
           </section>
         </div>
@@ -68,23 +69,27 @@ function Login() {
 }
 
 export default function Admin() {
-  const { data, error, isPending, refetch, isFetching } = useQuery({
-    queryKey: ['board'],
-    queryFn: () => api<Board>('admin/board'),
-    refetchInterval: (query) => {
-      if (!query.state.data || query.state.error) return false
-      return query.state.data.jobs.some((job) => ['排队', '识别中'].includes(job.status)) ? 3500 : 30000
+  const { data, error, isPending, refetch } = useQuery({
+    queryKey: ['session'],
+    queryFn: async () => {
+      try {
+        return await api<User>('admin/session')
+      } catch (error) {
+        // A signed-out session is a stable state while the next focus check runs.
+        if (error instanceof Error && 'status' in error && error.status === 401) return null
+        throw error
+      }
     },
   })
   if (isPending) return <PageLoading />
-  if ((error as { status?: number } | null)?.status === 401) return <Login />
+  if (data === null) return <Login />
   if (!data)
     return (
       <Result status="error" title={error?.message} extra={<Button onClick={() => refetch()}>重试</Button>} />
     )
   return (
     <DeferredPage>
-      <Workspace data={data} error={error} refetch={refetch} isFetching={isFetching} />
+      <Workspace user={data} />
     </DeferredPage>
   )
 }

@@ -9,6 +9,7 @@ const isPdf = (file: Attachment) => /\.pdf$/i.test(file.name)
 type FileProps = { file: Attachment; admin?: boolean; batch?: string }
 
 export function FileViewer({ file, admin, batch }: FileProps) {
+  if (file.deleted) return <p className="muted">原件已清理</p>
   const url = `/api/${admin ? 'admin' : 'public'}/files/${file.id}${batch ? '?batch=' + batch : ''}`
   if (!isPdf(file)) return <Image src={url} alt={file.name} />
   if (navigator.pdfViewerEnabled && !window.matchMedia('(pointer: coarse)').matches) {
@@ -24,6 +25,7 @@ export function FileViewer({ file, admin, batch }: FileProps) {
 export function FilePreview(props: FileProps) {
   const [open, setOpen] = useState(false)
   const { file } = props
+  if (file.deleted) return <span className="muted">{file.name} · 原件已清理</span>
   return (
     <>
       <button

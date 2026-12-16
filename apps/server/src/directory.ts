@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { and, desc, eq, sql } from 'drizzle-orm'
 import Excel from 'exceljs'
 import {
   directoryFields,
@@ -10,9 +10,10 @@ import {
   type Directory,
   type Profile,
   type Person,
+  type Participation,
 } from '@club/shared'
 import { check, param, path, required, secret, type Store, type App } from './core.ts'
-import { people } from './schema.ts'
+import { coaches, contests, items, people, roster, registrations } from './schema.ts'
 
 export function sheet(book: Excel.Workbook, name: string, rows: (string | number)[][]) {
   const tab = book.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] })
@@ -21,25 +22,26 @@ export function sheet(book: Excel.Workbook, name: string, rows: (string | number
   tab.getRow(1).font = { bold: true, color: { argb: 'FF285EEA' } }
   return tab
 }
-export function directory(s: Store): Person[] {
+export function directory(s: Store, kind?: Directory): Person[] {
   return s.db
     .select()
     .from(people)
+    .where(kind ? eq(people.kind, kind) : undefined)
     .all()
-    .map(({ id, data, kind, archived, updated }) => ({
+    .map(({ id, data, kind, inactive, updated }) => ({
       ...(kind === 'members'
         ? profiles.members.parse(data)
         : { ...data, document: data.document ? '已登记' : '' }),
       id,
       kind,
-      archived,
+      inactive,
       updated,
     }))
 }
 export function directoryRoutes(app: App, s: Store) {
   const { db } = s
-  const get = (pid: number) => required(db.select().from(people).where(eq(people.id, pid)).get())
-  function save(kind: Directory, input: Profile, pid?: number) {
+  const get = (pid: string) => required(db.select().from(people).where(eq(people.id, pid)).get())
+  function save(kind: Directory, input: Profile, pid?: string) {
     const previous = pid ? get(pid) : null
     check(!previous || previous.kind === kind)
     // Retain legacy fields on disk while limiting member edits to the current form.
@@ -59,6 +61,52 @@ export function directoryRoutes(app: App, s: Store) {
   }
   const root = '/api/admin/:directory'
   const kindOf = (name: string) => z.enum(kinds).parse(name)
+  app.get('/api/admin/directory/:directory', async (req) => directory(s, kindOf(path(req).directory)))
+  app.get('/api/admin/directory/:directory/:id', async (req): Promise<Participation> => {
+    const person = get(param(req))
+    check(person.kind === kindOf(path(req).directory))
+    const teacher = person.kind === 'teachers'
+    const contestName = sql<string>`${contests.data} ->> 'name'`
+    return {
+      registrations: db
+        .select({
+          id: registrations.id,
+          team: registrations.name,
+          contest: registrations.contest,
+          contestName,
+        })
+        .from(registrations)
+        .innerJoin(contests, eq(registrations.contest, contests.id))
+        .where(
+          teacher
+            ? sql`EXISTS (SELECT 1 FROM ${coaches} WHERE ${coaches.registration} = ${registrations.id} AND ${coaches.teacher} = ${person.id})`
+            : sql`${registrations.member} = ${person.id} OR EXISTS (SELECT 1 FROM ${roster} WHERE ${roster.registration} = ${registrations.id} AND ${roster.member} = ${person.id})`,
+        )
+        .all(),
+      awards: db
+        .select({
+          id: items.id,
+          contestName,
+          team: sql<string | null>`${items.data} ->> '$.snapshot.team'`,
+          category: sql<string>`${items.data} ->> 'category'`,
+        })
+        .from(items)
+        .innerJoin(contests, eq(items.contest, contests.id))
+        .where(
+          and(
+            eq(items.type, 'awards'),
+            eq(items.status, '已确认'),
+            teacher
+              ? sql`${items.data} ->> 'teacher' = ${person.id}`
+              : sql`(${items.data} ->> 'owner' = ${person.id} OR
+             (${items.data} ->> 'owner' IS NULL AND ${items.data} ->> 'teacher' IS NULL AND
+              EXISTS (SELECT 1 FROM json_each(${items.data}, '$.snapshot.people') WHERE value = ${person.id})))`,
+          ),
+        )
+        .orderBy(desc(sql`${items}.rowid`))
+        .all(),
+    }
+  })
   app.post(root + '/save', async (req) => {
     const kind = kindOf(path(req).directory),
       { id: pid, ...data } = profiles[kind].extend({ id: id.optional() }).parse(req.body)
@@ -66,12 +114,16 @@ export function directoryRoutes(app: App, s: Store) {
     s.log(req.user, `保存档案 #${saved}`)
     return { id: saved }
   })
-  app.post(root + '/:id/archive', async (req) => {
-    const p = get(param(req))
-    check(p.kind === kindOf(path(req).directory))
-    db.update(people).set({ archived: !p.archived, updated: localTime() }).where(eq(people.id, p.id)).run()
-    s.log(req.user, `${p.archived ? '恢复' : '归档'} #${p.id}`)
-    return { ok: true }
+  app.post(root + '/:id/status', async (req) => {
+    const { inactive } = z.object({ inactive: z.boolean() }).parse(req.body)
+    return db.transaction(() => {
+      const p = get(param(req))
+      check(p.kind === kindOf(path(req).directory))
+      db.update(people).set({ inactive, updated: localTime() }).where(eq(people.id, p.id)).run()
+      const action = p.kind === 'members' ? (inactive ? '退役' : '恢复现役') : inactive ? '停用' : '启用'
+      s.log(req.user, `${action} #${p.id}`)
+      return { ok: true }
+    })
   })
   app.get('/api/admin/teachers/:id/document', async (req) => {
     const p = get(param(req))
@@ -90,8 +142,8 @@ export function directoryRoutes(app: App, s: Store) {
       cols.map((c) => c.title),
       ...(template
         ? []
-        : directory(s)
-            .filter((p) => p.kind === kind && !p.archived)
+        : directory(s, kind)
+            .filter((p) => !p.inactive)
             .map((p) => cols.map((c) => p[c.key] || ''))),
     ])
     s.log(req.user, `下载${template ? '模板' : '名单'} ${kind}`)
@@ -99,8 +151,8 @@ export function directoryRoutes(app: App, s: Store) {
       .header('Content-Disposition', `attachment; filename=${kind}.xlsx`)
       .send(Buffer.from(await book.xlsx.writeBuffer()))
   })
-  type Line = { row: number; data: Profile; match?: number; similar: number[]; error: string }
-  const previews = new Map<string, { time: number; admin: number; kind: Directory; rows: Line[] }>()
+  type Line = { row: number; data: Profile; match?: string; similar: string[]; error: string }
+  const previews = new Map<string, { time: number; admin: string; kind: Directory; rows: Line[] }>()
   app.post(root + '/preview', async (req) => {
     const kind = kindOf(path(req).directory),
       file = required(await req.file()),
@@ -111,7 +163,7 @@ export function directoryRoutes(app: App, s: Store) {
     const tab = required(book.worksheets[0]),
       person = profiles[kind],
       fields = directoryFields(kind),
-      stored = directory(s).filter((p) => p.kind === kind),
+      stored = directory(s, kind),
       rows: Line[] = [],
       numbers = new Set<string>()
     tab.eachRow((row, i) => {
@@ -149,18 +201,21 @@ export function directoryRoutes(app: App, s: Store) {
   })
   app.post(root + '/import', async (req) => {
     const { token, choices } = z
-      .object({ token: z.string(), choices: z.record(z.string(), z.int()).default({}) })
+      .object({
+        token: z.string(),
+        choices: z.record(z.string(), z.union([id, z.literal('new')])).default({}),
+      })
       .parse(req.body)
     const p = required(previews.get(token))
     check(p.kind === path(req).directory && p.admin === req.user.id)
     db.transaction(() => {
-      const matched = new Set<number>()
+      const matched = new Set<string>()
       for (const line of p.rows) {
         check(!line.error, `第 ${line.row} 行${line.error}`, 400)
         const pid = line.match ?? choices[line.row]
         if (!line.match && line.similar.length)
-          check(pid === 0 || line.similar.includes(pid), `请确认第 ${line.row} 行同名人员`, 400)
-        if (pid) {
+          check(pid === 'new' || line.similar.includes(pid), `请确认第 ${line.row} 行同名人员`, 400)
+        if (pid && pid !== 'new') {
           check(
             (pid === line.match || line.similar.includes(pid)) && !matched.has(pid),
             '重复或无效匹配',

@@ -7,12 +7,13 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react'
-import { ConfigProvider, theme, type ThemeConfig } from 'antd'
+import { ConfigProvider, message, theme, type ThemeConfig } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import { GithubOutlined, MoonOutlined, SunOutlined } from '@ant-design/icons'
 import { icpNumber, repository } from '../../../package.json'
 
 const ThemeContext = createContext({ dark: false, toggle: () => {} })
+message.config({ maxCount: 1 })
 const preference = 'acm-theme'
 const paper = '#f7f3e8'
 const ink = '#191917'

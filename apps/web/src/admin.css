@@ -89,7 +89,7 @@
 .workspace nav a {
   display: grid;
   place-items: center;
-  padding: 0 clamp(12px, 1.5vw, 25px);
+  padding: 0 clamp(9px, 1.2vw, 22px);
   font: 600 14px/1 var(--display);
   transition:
     background-color 0.24s var(--ease),
@@ -203,7 +203,135 @@
   font-size: clamp(28px, 2.8vw, 38px);
 }
 .contest-summary .ant-btn {
-  padding-inline: 20px;
+  padding-inline: 13px;
+}
+.contest-tags,
+.tag-colors,
+.tag-management-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.event-info .contest-tags {
+  margin: 0 0 10px;
+}
+.contest-tags button {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  max-width: 100%;
+}
+.contest-tags .ant-tag,
+.tag-management-row .ant-tag {
+  margin: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.contest-tags button[aria-pressed='true'] .ant-tag,
+.contest-tags button:hover .ant-tag {
+  outline: 1px solid currentColor;
+}
+.tag-management-row {
+  position: relative;
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+  gap: 8px;
+}
+.tag-management-list:not(:empty) {
+  margin-top: 14px;
+}
+.tag-management-row[data-dragging='true'] {
+  z-index: 1;
+  background: var(--panel);
+  box-shadow: 0 3px 12px rgb(0 0 0 / 14%);
+}
+.tag-grip {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 32px;
+  padding: 0;
+  font-size: 19px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  touch-action: none;
+  cursor: grab;
+}
+.tag-grip[aria-disabled='false']:hover,
+.tag-grip:focus-visible {
+  color: var(--ink);
+  background: var(--inset);
+}
+.tag-grip:active {
+  cursor: grabbing;
+}
+.tag-grip[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.4;
+}
+.tag-management-row .ant-space {
+  margin-left: auto;
+}
+.contest-tag-field {
+  position: relative;
+  min-width: 0;
+}
+.contest-tag-field > .ant-btn-link {
+  position: absolute;
+  right: 0;
+  top: 0;
+  height: 23px;
+  padding: 0;
+}
+.team-impact {
+  background: var(--inset);
+  border: 1px solid var(--line);
+  padding: 12px 16px;
+  margin-bottom: 18px;
+  overflow-wrap: anywhere;
+}
+.team-impact ul {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0;
+  max-height: 150px;
+  overflow-y: auto;
+}
+.team-impact li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 10px;
+  padding: 4px 0;
+}
+.team-impact a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.team-impact span,
+.team-impact p {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 0;
+}
+.entry-team {
+  padding: 14px 14px 0;
+  border: 1px solid var(--line);
+  background: var(--inset);
+  margin-bottom: 14px;
+  overflow-wrap: anywhere;
+}
+.entry-team .ant-form-item {
+  margin-top: 10px;
+}
+.entry-team strong + .muted {
+  margin-inline-start: 10px;
 }
 .totals {
   display: grid;
@@ -491,6 +619,59 @@
   margin: 14px 0 0;
   color: var(--muted);
 }
+.contest-documents {
+  margin-top: 24px;
+  border-top: 1px solid var(--copy);
+}
+.contest-documents header,
+.contest-document {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.contest-documents header {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 18px 0;
+}
+.contest-documents h3 {
+  margin: 0 0 6px;
+}
+.contest-document {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.contest-document > :first-child {
+  margin-right: auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.contest-documents p.danger {
+  color: var(--accent);
+}
+.add-document {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 1px solid var(--copy);
+  font-weight: 600;
+  font-size: 14px;
+}
+.add-document:hover,
+.add-document:focus-within {
+  background: var(--inset);
+  outline: 1px solid var(--copy);
+}
+.add-document input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
 .content .contest-tabs > .ant-tabs-nav {
   background: var(--inset);
   border-bottom: 1px solid var(--copy);
@@ -753,6 +934,21 @@
 .review-people strong {
   font-size: 16px;
 }
+.review-explanation {
+  border-left: 4px solid var(--gold);
+  background: var(--inset);
+  margin-block: 12px;
+  padding: 12px 14px;
+  overflow-wrap: anywhere;
+}
+.review-explanation p {
+  margin: 5px 0 8px;
+}
+.review-explanation summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+}
 .review-history {
   margin-top: 16px;
 }
@@ -1006,7 +1202,7 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
   }
 }
-@media (max-width: 900px) {
+@media (max-width: 1000px) {
   .workspace .masthead {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -1035,6 +1231,7 @@
   }
   .contest-summary .heading {
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
@@ -1121,8 +1318,8 @@
     display: none;
   }
   .workspace nav a {
-    padding: 0 3px;
-    font-size: 13px;
+    padding: 0 1px;
+    font-size: clamp(11px, 3.3vw, 13px);
   }
   .contest-summary .ant-btn {
     padding-inline: 14px;

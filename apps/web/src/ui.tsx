@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, type ReactNode } from 'react'
-import { Form, Input, Spin } from 'antd'
+import { Form, Input, Spin, type InputProps } from 'antd'
 
 export function useLeaveWarning(active: boolean) {
   useEffect(() => {
@@ -24,16 +24,29 @@ export function DeferredPage({ children }: { children: ReactNode }) {
 }
 
 export const options = (list: readonly string[]) => list.map((value) => ({ value, label: value }))
-export const named = (list: { id: number; name: string }[]) =>
+export const named = <T extends string | number>(list: { id: T; name: string }[]) =>
   list.map((x) => ({ value: x.id, label: x.name }))
 export const required = [{ required: true, message: '请填写此项' }]
+export function DateInput({ withTime, value = '', onChange, ...props }: InputProps & { withTime?: boolean }) {
+  return (
+    <Input
+      {...props}
+      type={withTime ? 'datetime-local' : 'date'}
+      max={withTime ? '9999-12-31T23:59' : '9999-12-31'}
+      value={value}
+      onChange={(event) => {
+        if (!event.target.validity.rangeOverflow) onChange?.(event)
+      }}
+    />
+  )
+}
 export function State({ value }: { value: string }) {
   if (value === '收集中') return <span className="status active">{value}</span>
-  const tone = ['已确认', '已收齐', '已识别'].includes(value)
+  const tone = ['已确认', '已收齐', '已识别', '已交票'].includes(value)
     ? 'complete'
-    : ['需补件', '识别失败', '已停用'].includes(value)
+    : ['需补件', '识别失败', '已停用', '未交票'].includes(value)
       ? 'attention'
-      : ['已归档', '已截止', '已作废', '无需提交'].includes(value)
+      : ['已截止', '已作废', '无需提交', '无需交票'].includes(value)
         ? 'inactive'
         : 'pending'
   return <span className={`status ${tone}`}>{value}</span>

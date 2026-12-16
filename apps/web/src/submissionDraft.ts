@@ -1,23 +1,24 @@
-import { attachment, z, type Kind, type PublicItem } from '@club/shared'
+import { attachment, id, z, type Kind, type PublicItem } from '@club/shared'
 
 const draft = z.object({
-  batch: z.uuid(),
+  batch: id,
   started: z.number(),
   files: z.array(attachment),
   values: z.object({
-    owner: z.int().optional(),
+    owner: z.string().optional(),
     category: z.string().optional(),
     custom: z.string().optional(),
     awardDate: z.string().optional(),
     amount: z.string().optional(),
     note: z.string().optional(),
+    reported: z.boolean().optional(),
   }),
 })
 export type SubmissionDraft = z.infer<typeof draft>
 
-export const entryDraft = (slug: string, team: number, person: number, type: Kind) =>
-  `collection/${slug}/${team}/${person}/${type}`
-export const supplementDraft = (receipt: number, item: PublicItem) =>
+export const entryDraft = (slug: string, registration: string, person: string, type: Kind) =>
+  `collection/${slug}/${registration}/${person}/${type}`
+export const supplementDraft = (receipt: string, item: PublicItem) =>
   `supplement/${receipt}/${item.id}/${item.version}`
 
 // Temporary uploads are collected by the server after 24 hours, even if the form is still being edited.

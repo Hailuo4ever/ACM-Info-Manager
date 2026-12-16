@@ -5,18 +5,23 @@ import serve from '@fastify/static'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import cron from 'node-cron'
-import { localTime, z, type Board } from '@club/shared'
+import { localTime, z } from '@club/shared'
 import { open } from './core.ts'
-import { receipts } from './schema.ts'
+import { adminRoutes } from './admin.ts'
 import { auth } from './auth.ts'
-import { allContests, allTeams, contestRoutes } from './contests.ts'
-import { directory, directoryRoutes } from './directory.ts'
-import { collectionRoutes, allItems } from './collection.ts'
-import { recognitionRoutes, inspect } from './recognition.ts'
+import { contestRoutes } from './contests.ts'
+import { contestTagRoutes } from './contest-tags.ts'
+import { teamRoutes } from './teams.ts'
+import { registrationRoutes } from './registrations.ts'
+import { deletionRoutes } from './delete-contest.ts'
+import { directoryRoutes } from './directory.ts'
+import { collectionRoutes } from './collection.ts'
+import { recognitionRoutes } from './recognition.ts'
 import { exportRoutes } from './exports.ts'
 import { fileRoutes, clearTemporary } from './attachments.ts'
 import { receiptRoutes } from './receipts.ts'
 import { backup } from './backup.ts'
+import { storageRoutes } from './storage.ts'
 export async function build(dir: string, initial?: string, jobs = false) {
   const app = Fastify({ bodyLimit: 8 * 1024 * 1024 }),
     s = open(dir)
@@ -39,36 +44,19 @@ export async function build(dir: string, initial?: string, jobs = false) {
     return res.code(500).send({ message: '服务出错，请查看运行日志' })
   })
   await auth(app, s, initial)
-  app.get('/api/admin/board', async (req): Promise<Board> => {
-    const items = allItems(s)
-    return {
-      user: req.user,
-      contests: allContests(s),
-      teams: allTeams(s),
-      people: directory(s),
-      items,
-      jobs: inspect(s, items),
-      school: s.setting('school') || '',
-      tax: s.setting('tax') || '',
-      backup: s.setting('backup')?.replace(/失败[\s\S]*/, '失败') || '尚未备份',
-      receipts: s.db
-        .select({
-          id: receipts.id,
-          team: receipts.team,
-          submitter: receipts.submitter,
-          created: receipts.created,
-        })
-        .from(receipts)
-        .all(),
-    }
-  })
+  adminRoutes(app, s)
   directoryRoutes(app, s)
   contestRoutes(app, s)
+  contestTagRoutes(app, s)
+  teamRoutes(app, s)
+  registrationRoutes(app, s)
+  deletionRoutes(app, s)
   fileRoutes(app, s)
   receiptRoutes(app, s)
   collectionRoutes(app, s)
   recognitionRoutes(app, s, jobs)
   exportRoutes(app, s)
+  storageRoutes(app, s)
   if (jobs) {
     const task = cron.schedule(
       '0 3 * * *',

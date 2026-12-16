@@ -44,43 +44,8 @@ export function PaymentDetails({ file }: { file: string }) {
   )
 }
 
-export function estimate(jobs: Job[]) {
-  let amount = 0,
-    pending = 0,
-    count = 0,
-    excluded = 0,
-    unknown = 0,
-    missing = 0
-  for (const job of jobs) {
-    const bills = job.corrected ?? job.original
-    const stale = !job.corrected && ['排队', '识别中', '识别失败'].includes(job.status)
-    if (!bills.length || (!job.corrected && job.error && job.status === '部分识别')) missing++
-    bills.forEach((bill, index) => {
-      if (stale || job.checks[index].excluded || bill.cents === null) {
-        excluded++
-        if (bill.cents === null) unknown++
-        pending += bill.cents ?? 0
-      } else {
-        count++
-        amount += bill.cents
-      }
-    })
-  }
-  const notes = []
-  if (missing) notes.push(`${missing} 份附件未读全`)
-  if (excluded) notes.push(`${excluded} 张待复核`)
-  if (unknown) notes.push(`${unknown} 张金额待定`)
-  return {
-    amount,
-    pending: excluded > unknown ? yuan(pending) : '—',
-    count,
-    partial: !!(missing || excluded || !jobs.length),
-    pendingText: notes.join(' · '),
-  }
-}
-
-type Batch = { queued: number; skipped: number; ids: number[] }
-export function BatchRecognition({ contest, jobs }: { contest: number; jobs: Job[] }) {
+type Batch = { queued: number; skipped: number; ids: string[] }
+export function BatchRecognition({ contest, jobs }: { contest: string; jobs: Pick<Job, 'id' | 'status'>[] }) {
   const [batch, setBatch] = useState<Batch>()
   const queued = new Set(batch?.ids)
   const current = jobs.filter((job) => queued.has(job.id))
@@ -353,19 +318,19 @@ function Bill({ bill, manual = false }: { bill: PreviewBill; manual?: boolean })
   )
 }
 
-export function Recognition({ job, writable }: { job: Job; writable: boolean }) {
+export function Recognition({ job, writable, deleted }: { job: Job; writable: boolean; deleted?: boolean }) {
   const busy = ['排队', '识别中'].includes(job.status)
   const preview = useQuery({
     queryKey: ['invoice-preview', job.id, job.file],
     queryFn: () => api<InvoicePreview>(`admin/ocr/${job.id}/preview`),
-    enabled: !busy,
+    enabled: !busy && !deleted,
     staleTime: 'static',
   })
-  const fresh = preview.data?.invoices ?? []
+  const fresh = deleted ? [] : (preview.data?.invoices ?? [])
   const originals = job.original.map((bill) => expanded(bill, sameTicket(bill, fresh)))
   const bills = job.corrected?.map((bill) => expanded(bill, sameTicket(bill, originals), true)) ?? originals
   const unmatched = fresh.filter((bill) => !sameTicket(bill, job.original))
-  const pages = Map.groupBy(preview.data?.pages ?? [], (part) => part.page)
+  const pages = Map.groupBy(deleted ? [] : (preview.data?.pages ?? []), (part) => part.page)
   return (
     <Card
       size="small"
@@ -373,9 +338,11 @@ export function Recognition({ job, writable }: { job: Job; writable: boolean }) 
       extra={
         writable && (
           <Space>
-            <Button disabled={busy} onClick={() => perform(() => post(`admin/ocr/${job.id}`))}>
-              重试
-            </Button>
+            {!deleted && (
+              <Button disabled={busy} onClick={() => perform(() => post(`admin/ocr/${job.id}`))}>
+                重试
+              </Button>
+            )}
             <Correction job={job} bills={bills} />
           </Space>
         )
@@ -383,7 +350,7 @@ export function Recognition({ job, writable }: { job: Job; writable: boolean }) 
     >
       {job.error && <p>{job.error}</p>}
       {preview.isFetching && <small role="status">正在读取票面文字…</small>}
-      {preview.isError && (
+      {!deleted && preview.isError && (
         <Alert
           type="warning"
           message={preview.error.message}

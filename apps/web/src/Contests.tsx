@@ -11,280 +11,49 @@ import {
   Tabs,
   Typography,
   QRCode,
-  Empty,
   Modal,
+  message,
   Popconfirm,
 } from 'antd'
 import {
   CalendarOutlined,
-  CheckCircleFilled,
-  ClockCircleOutlined,
   DeleteOutlined,
   EnvironmentOutlined,
-  FileTextOutlined,
-  MinusCircleOutlined,
-  PlusOutlined,
-  TrophyOutlined,
+  DownloadOutlined,
+  PaperClipOutlined,
 } from '@ant-design/icons'
 import {
-  progress,
   expenseSummary,
   total,
   types,
   titles,
   yuan,
   type Contest,
-  type Person,
-  type Team,
-  type Item,
+  type LineupData,
+  type FinanceData,
+  type ContestDetails,
+  type ContestDeletion,
+  type ReceiptSummary,
+  type Attachment,
 } from '@club/shared'
-import { post, perform, batchId } from './api'
-import { Editor, Heading, useBoard } from './admin-ui'
-import { Field, named, options, State } from './ui'
+import { api, client, post, perform, batchId, report } from './api'
+import { FilePreview } from './FilePreview'
+import { Lineup } from './Lineup'
+import { ContestTags } from './ContestTags'
+import { size } from './Storage'
+import { AdminData, Heading } from './admin-ui'
+import { DateInput, Field, named, options, State } from './ui'
 import { ReviewList } from './Review'
 import { receiptLink } from './Collection'
 import { ContestForm, Overview, status } from './ContestIndex'
 const endpoint = (c: Contest) => `admin/contests/${c.id}`
 const link = (c: Contest) => `${location.origin}/s/${c.slug}`
-function personOptions(people: Person[]) {
-  const names = Map.groupBy(people, (p) => p.name)
-  return people.map((p) => ({
-    value: p.id,
-    label: names.get(p.name)!.length === 1 ? p.name : `${p.name} · ${p.number || p.className || p.id}`,
-    search: [p.name, p.number, p.className, p.college].join(' '),
-  }))
-}
-function TeamEditor({ c, t }: { c: Contest; t?: Team }) {
-  const { people, teams, items } = useBoard(),
-    used = teams.filter((v) => v.contest === c.id && v.id !== t?.id).flatMap((t) => t.people)
-  const choices = people.filter(
-    (p) => p.kind === 'members' && !used.includes(p.id) && (!p.archived || t?.people.includes(p.id)),
-  )
-  const teachers = people.filter((p) => p.kind === 'teachers' && (!p.archived || t?.teachers.includes(p.id)))
-  const hasItems = t && items.some((v) => v.team === t.id)
-  return (
-    <Editor<Team & { reason?: string }>
-      title={t ? '编辑队伍' : c.solo ? '添加参赛人' : '新建队伍'}
-      initial={t}
-      button={t ? {} : { type: 'primary', icon: <PlusOutlined aria-hidden /> }}
-      onSave={(v) =>
-        post(endpoint(c) + '/teams', {
-          rows:
-            c.solo && !t
-              ? v.people.map((mid) => ({ people: [mid], teachers: v.teachers, aliases: v.aliases }))
-              : [{ ...v, id: t?.id }],
-          reason: v.reason,
-        })
-      }
-    >
-      {(!c.solo || t) && <Field name="name" label="队伍名称" need />}
-      <Field name="people" label="队员" need>
-        <Select showSearch optionFilterProp="search" mode="multiple" options={personOptions(choices)} />
-      </Field>
-      <Form.Item noStyle dependencies={['people']}>
-        {({ getFieldValue }) => {
-          const selected = choices.filter((m) => getFieldValue('people')?.includes(m.id))
-          const fields = selected.filter(
-            (m) =>
-              t?.aliases[m.id] ||
-              selected.some((other) => other.id !== m.id && other.name === m.name) ||
-              (c.solo &&
-                !t &&
-                teams.some((team) => team.contest === c.id && team.name === `${m.name} · 个人`)),
-          )
-          if (!fields.length) return null
-          return (
-            <div className="profile-fields">
-              {fields.map((m) => (
-                <Field
-                  key={m.id}
-                  name={['aliases', String(m.id)]}
-                  label={`${m.name} · ${m.number || m.id} 的显示别名`}
-                />
-              ))}
-            </div>
-          )
-        }}
-      </Form.Item>
-      <Field name="teachers" label="指导老师">
-        <Select showSearch optionFilterProp="search" mode="multiple" options={personOptions(teachers)} />
-      </Field>
-      {hasItems && <Field label="名单调整原因" name="reason" need />}
-    </Editor>
-  )
-}
-function TeamCard({
-  c,
-  team,
-  items,
-  names,
-}: {
-  c: Contest
-  team: Team
-  items: Item[]
-  names: Map<number, string>
-}) {
-  const summary = progress(team, items)
-  const members = team.people.map((id) => ({ id, name: team.aliases[id] || names.get(id)! }))
-  return (
-    <article className="team-card">
-      <header>
-        <div className="team-title">
-          <h2>{team.name}</h2>
-          <div className="team-coaches">
-            <span className="muted">指导老师</span>
-            {team.teachers.length
-              ? team.teachers.map((id) => <span key={id}>{names.get(id)}</span>)
-              : '待关联'}
-          </div>
-        </div>
-        {!c.archived && (
-          <div className="team-actions">
-            <TeamEditor c={c} t={team} />
-            <Editor
-              title="收集进度"
-              initial={team}
-              onSave={(v) => post(endpoint(c) + '/progress', { ...v, team: team.id })}
-            >
-              <Field name="waived" label="无需交票">
-                <Select
-                  disabled={c.expenses.mode === '归档'}
-                  mode="multiple"
-                  options={named(members.filter((m) => !summary.submitted.includes(m.id)))}
-                />
-              </Field>
-              <Field name="progress" label="证书收集进度">
-                <Select
-                  disabled={c.awards.mode === '归档'}
-                  options={options(['收集中', '已收齐', '无需提交'])}
-                />
-              </Field>
-            </Editor>
-            {!items.some((item) => item.team === team.id) && (
-              <Popconfirm
-                title={`删除队伍「${team.name}」？`}
-                onConfirm={() => perform(() => post(`${endpoint(c)}/teams/${team.id}/delete`))}
-              >
-                <Button type="text" danger aria-label="删除队伍" title="删除队伍" icon={<DeleteOutlined />} />
-              </Popconfirm>
-            )}
-          </div>
-        )}
-      </header>
-      <div className="team-progress">
-        <section>
-          <h3>
-            <FileTextOutlined aria-hidden />
-            队员交票
-          </h3>
-          <ul className="team-members">
-            {members.map(({ id, name }) => (
-              <li key={id}>
-                <strong>{name}</strong>
-                {summary.submitted.includes(id) ? (
-                  <span className="submitted">
-                    <CheckCircleFilled aria-hidden />
-                    已交票
-                  </span>
-                ) : summary.waived.includes(id) ? (
-                  <span className="muted">
-                    <MinusCircleOutlined aria-hidden />
-                    无需交票
-                  </span>
-                ) : (
-                  <span className="danger">
-                    <ClockCircleOutlined aria-hidden />
-                    未交票
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-        <section>
-          <h3>
-            <TrophyOutlined aria-hidden />
-            获奖证书
-            <State value={team.progress} />
-          </h3>
-          <dl className="award-counts">
-            <div>
-              <dt>团队证书</dt>
-              <dd>
-                {summary.group}
-                <span>份</span>
-              </dd>
-            </div>
-            <div>
-              <dt>个人证书</dt>
-              <dd>
-                {summary.individual}
-                <span>份</span>
-              </dd>
-            </div>
-            <div>
-              <dt>待核对</dt>
-              <dd>
-                {summary.pending}
-                <span>份</span>
-              </dd>
-            </div>
-          </dl>
-        </section>
-      </div>
-    </article>
-  )
-}
-
-function Lineup({ c, list, items }: { c: Contest; list: Team[]; items: Item[] }) {
-  const { people, contests, teams } = useBoard()
-  const names = new Map(people.map((p) => [p.id, p.name]))
-  return (
-    <div className="stack">
-      {!c.archived && (
-        <div className="lineup-tools">
-          <TeamEditor c={c} />
-          <Editor<{ from: number }>
-            title="复制历史阵容"
-            onSave={({ from }) =>
-              post(endpoint(c) + '/teams', {
-                rows: teams
-                  .filter((t) => t.contest === from)
-                  .map(({ name, people, aliases, teachers }) => ({ name, people, aliases, teachers })),
-              })
-            }
-          >
-            <Field label="来源比赛" name="from" need>
-              <Select
-                options={named(
-                  contests.filter(
-                    (v) => v.id !== c.id && v.solo === c.solo && teams.some((t) => t.contest === v.id),
-                  ),
-                )}
-              />
-            </Field>
-          </Editor>
-          <div>
-            <Link to="/members">管理社员</Link>
-            <Link to="/teachers">管理老师</Link>
-          </div>
-        </div>
-      )}
-      {!list.length && <Empty description="从社员档案选择参赛人，或复制其他比赛的队伍" />}
-      {list.map((team) => (
-        <TeamCard key={team.id} c={c} team={team} items={items} names={names} />
-      ))}
-    </div>
-  )
-}
-function CollectionSettings({ c }: { c: Contest }) {
+function CollectionSettings({ c, list }: { c: Contest; list: ReceiptSummary[] }) {
   type Settings = Pick<Contest, 'slug' | 'expenses' | 'awards'>
   const latest = { slug: c.slug, expenses: c.expenses, awards: c.awards }
   const [previous, setPrevious] = useState<Settings>(latest)
   const stale = JSON.stringify(previous) !== JSON.stringify(latest)
-  const { receipts, people, teams } = useBoard(),
-    [form] = Form.useForm()
-  const list = receipts.filter((r) => teams.some((t) => t.id === r.team && t.contest === c.id))
+  const [form] = Form.useForm()
   return (
     <div className="stack">
       <Card title="比赛收集链接" className="collection-settings">
@@ -332,12 +101,12 @@ function CollectionSettings({ c }: { c: Contest }) {
               <section key={k}>
                 <h3>{titles[k]}</h3>
                 <Field name={[k, 'mode']} label="收集状态">
-                  <Select options={options(['开放', '关闭', '归档'])} />
+                  <Select options={options(['开放', '关闭'])} />
                 </Field>
                 <Field label="截止时间（北京时间）" name={[k, 'deadline']}>
-                  <Input type="datetime-local" />
+                  <DateInput withTime />
                 </Field>
-                <Field label="队员端说明" name={[k, 'note']}>
+                <Field label={c.solo ? '参赛人端说明' : '队员端说明'} name={[k, 'note']}>
                   <Input.TextArea rows={3} />
                 </Field>
               </section>
@@ -369,8 +138,7 @@ function CollectionSettings({ c }: { c: Contest }) {
         {list.map((r) => (
           <div className="row" key={r.id}>
             <div>
-              #{r.id} · {teams.find((t) => t.id === r.team)?.name} ·{' '}
-              {people.find((p) => p.id === r.submitter)?.name}
+              #{r.id} · {[r.team, r.submitter].filter(Boolean).join(' · ')}
               <small>{r.created.replace('T', ' ')}</small>
             </div>
             <Button
@@ -398,24 +166,29 @@ function CollectionSettings({ c }: { c: Contest }) {
     </div>
   )
 }
-function Exports({ c, teams, items }: { c: Contest; teams: Team[]; items: Item[] }) {
+function Exports({ c, registrations, items }: { c: Contest } & FinanceData) {
   const navigate = useNavigate()
-  const [team, choose] = useState<number>(),
+  const [registration, choose] = useState<string>(),
     [category, filter] = useState<string>()
   const url = (key: string, format = 'zip') =>
-    `/api/${endpoint(c)}/exports/${key}?${new URLSearchParams({ format, team: team ? String(team) : '', category: key === 'expenses' ? category || '' : '' })}`
+    `/api/${endpoint(c)}/exports/${key}?${new URLSearchParams({ format, registration: registration ? String(registration) : '', category: key === 'expenses' ? category || '' : '' })}`
   const list = items.filter(
     (v) =>
       v.type === 'expenses' &&
       v.status === '已确认' &&
-      (!team || team === v.team) &&
+      (!registration || registration === v.registration) &&
       (!category || v.category === category),
   )
   return (
     <div className="stack">
       <Card title="已核定报销">
         <Space wrap>
-          <Select placeholder="全部队伍" allowClear options={named(teams)} onChange={choose} />
+          <Select
+            placeholder={c.solo ? '全部参赛人' : '全部队伍'}
+            allowClear
+            options={named(registrations)}
+            onChange={choose}
+          />
           <Select placeholder="全部类别" allowClear options={options(c.categories)} onChange={filter} />
           <Button href={url('expenses', 'xlsx')}>报销汇总 Excel</Button>
           <Button type="primary" href={url('expenses')}>
@@ -425,7 +198,7 @@ function Exports({ c, teams, items }: { c: Contest; teams: Team[]; items: Item[]
         <h2>{yuan(total(list))}</h2>
         {list.length ? (
           <div className="expense-groups">
-            {expenseSummary(list).map(({ title, rows }) => (
+            {expenseSummary(list, c.solo).map(({ title, rows }) => (
               <Card size="small" key={title} title={'按' + title}>
                 {rows.map((group) => (
                   <div className="row" key={group.id}>
@@ -453,16 +226,182 @@ function Exports({ c, teams, items }: { c: Contest; teams: Team[]; items: Item[]
     </div>
   )
 }
-export function ContestPage() {
+function ContestDocuments({ c, list }: { c: Contest; list: Attachment[] }) {
+  const [busy, setBusy] = useState(false)
+  const [failures, setFailures] = useState<string[]>([])
+  const route = `${endpoint(c)}/documents`
+  async function upload(files: File[]) {
+    if (busy || !files.length) return
+    setBusy(true)
+    setFailures([])
+    const errors: string[] = []
+    const batch = batchId()
+    try {
+      for (const file of files) {
+        const body = new FormData()
+        body.append('file', file)
+        try {
+          if (file.size > 20 * 1024 * 1024) throw Error('单份文件上限 20 MB')
+          await api(`${route}?batch=${batch}`, body)
+        } catch (error) {
+          errors.push(`${file.name} · ${error instanceof Error ? error.message : '上传失败'}`)
+        }
+      }
+      await client.invalidateQueries({ queryKey: ['admin', `contests/${c.id}`] })
+    } finally {
+      setFailures(errors)
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="contest-documents">
+      <header>
+        <div>
+          <h3>比赛附件</h3>
+          <small>邀请函、通知等，支持 PDF、图片、Word 和 Excel，单份上限 20 MB。</small>
+        </div>
+        <label className="add-document">
+          <PaperClipOutlined /> {busy ? '上传中…' : '添加附件'}
+          <input
+            type="file"
+            aria-label="上传比赛附件"
+            multiple
+            disabled={busy}
+            accept=".pdf,.png,.jpg,.jpeg,.docx,.xlsx"
+            onChange={(e) => {
+              void upload(Array.from(e.target.files || []))
+              e.target.value = ''
+            }}
+          />
+        </label>
+      </header>
+      {failures.map((error, i) => (
+        <p key={i} className="danger" role="alert">
+          {error}
+        </p>
+      ))}
+      {list.map((file) => {
+        const download = `/api/admin/files/${file.id}?download=1`
+        return (
+          <div className="contest-document" key={file.id}>
+            {/\.(docx|xlsx)$/i.test(file.name) ? (
+              <a href={download}>
+                <PaperClipOutlined /> {file.name}
+              </a>
+            ) : (
+              <FilePreview file={file} admin />
+            )}
+            <Button
+              type="text"
+              href={download}
+              aria-label={`下载${file.name}`}
+              title="下载"
+              icon={<DownloadOutlined />}
+            />
+            <Popconfirm
+              title={`移除附件「${file.name}」？`}
+              okText="移除"
+              cancelText="取消"
+              onConfirm={() => perform(() => post(`${route}/${file.id}/remove`))}
+            >
+              <Button
+                type="text"
+                danger
+                aria-label={`移除${file.name}`}
+                title="移除"
+                icon={<DeleteOutlined />}
+              />
+            </Popconfirm>
+          </div>
+        )
+      })}
+    </section>
+  )
+}
+
+function DeleteContest({ c }: { c: Contest }) {
+  const [preview, setPreview] = useState<ContestDeletion>()
+  const [busy, setBusy] = useState(false)
   const navigate = useNavigate()
+  const route = endpoint(c) + '/delete'
+  async function showPreview() {
+    if (busy || preview) return
+    setBusy(true)
+    try {
+      setPreview(await api<ContestDeletion>(route))
+    } catch (error) {
+      report(error)
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function confirm() {
+    if (busy || !preview) return
+    setBusy(true)
+    try {
+      const { pending } = await api<{ pending: number }>(route, { token: preview.token })
+      navigate('/contests', { replace: true })
+      await client.invalidateQueries({ queryKey: ['admin', 'contests'] })
+      if (pending) message.warning(`比赛已删除，${pending} 个占用中的文件将在服务重启时继续清理`)
+      else message.success('比赛及相关文件已删除')
+    } catch (error) {
+      setPreview(undefined)
+      report(error)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <Button aria-label="删除比赛" danger loading={busy && !preview && { delay: 200 }} onClick={showPreview}>
+        删除比赛
+      </Button>
+      <Modal
+        title={`删除比赛「${c.name}」？`}
+        open={!!preview}
+        okText="永久删除比赛及文件"
+        cancelText="取消"
+        okButtonProps={{ danger: true }}
+        confirmLoading={busy}
+        cancelButtonProps={{ autoFocus: true }}
+        onCancel={() => {
+          if (!busy) setPreview(undefined)
+        }}
+        onOk={confirm}
+      >
+        {preview && (
+          <>
+            <p>比赛编号　{c.id}</p>
+            <p>
+              将删除 {preview.registrations} 条参赛记录、{preview.submissions} 组材料、{preview.receipts}{' '}
+              张回执和相关审核历史。
+            </p>
+            <p>
+              同时清理本场比赛的附件、提交原件和临时上传，共{' '}
+              <strong>
+                {preview.files} 个文件（{size(preview.bytes)}）
+              </strong>
+              。
+            </p>
+            <Alert type="warning" showIcon message="收集链接和私密回执将失效。此操作无法撤销。" />
+          </>
+        )}
+      </Modal>
+    </>
+  )
+}
+export function ContestPage() {
+  const { id } = useParams()
+  return (
+    <AdminData<ContestDetails> path={`contests/${id}`} interval={30000}>
+      {(data) => <ContestTabs key={data.contest.id} {...data} />}
+    </AdminData>
+  )
+}
+function ContestTabs({ contest: c, counts, documents, organizers, canDelete }: ContestDetails) {
   const [params, setParams] = useSearchParams()
   const tab = params.get('tab') || 'overview'
-  const { id } = useParams(),
-    { contests, teams, items } = useBoard()
-  const c = contests.find((c) => c.id === Number(id))
-  if (!c) return <Empty />
-  const list = teams.filter((t) => t.contest === c.id),
-    rows = items.filter((v) => v.contest === c.id)
+  const base = `contests/${c.id}`
   return (
     <>
       <div className="contest-path">
@@ -470,25 +409,14 @@ export function ContestPage() {
         <State value={status(c)} />
       </div>
       <Heading title={c.name}>
-        {!c.archived && <ContestForm item={c} />}
-        {!c.archived && !list.length && !rows.length && (
-          <Popconfirm
-            title="删除这场空比赛并停用收集链接？"
-            onConfirm={() =>
-              perform(async () => {
-                await post(`${endpoint(c)}/delete`)
-                navigate('/contests', { replace: true })
-              })
-            }
-          >
-            <Button danger>删除比赛</Button>
-          </Popconfirm>
-        )}
+        <ContestForm item={c} organizers={organizers} registered={!!counts.registrations} />
+        {canDelete && <DeleteContest c={c} />}
       </Heading>
       <Tabs
+        destroyOnHidden
         className="contest-tabs"
         key={c.id}
-        activeKey={['teams', 'link', ...types, 'export'].includes(tab) ? tab : 'overview'}
+        activeKey={['registrations', 'link', ...types, 'export'].includes(tab) ? tab : 'overview'}
         onChange={(key) => setParams(key === 'overview' ? {} : { tab: key })}
         items={[
           {
@@ -497,6 +425,7 @@ export function ContestPage() {
             children: (
               <section className="contest-info">
                 <div className="contest-facts">
+                  <span>比赛编号　{c.id}</span>
                   {c.start && (
                     <span>
                       <CalendarOutlined aria-hidden />
@@ -510,30 +439,56 @@ export function ContestPage() {
                       {c.location}
                     </span>
                   )}
-                  {(c.series || c.level) && <span>{[c.series, c.level].filter(Boolean).join(' · ')}</span>}
+                  {c.level && <span>{c.level}</span>}
+                  <ContestTags tags={c.tags} />
                   {c.organizer && <span>主办单位　{c.organizer}</span>}
                   <span>
-                    {list.length} 支队伍 · {list.flatMap((t) => t.people).length} 名队员
+                    {c.solo
+                      ? `个人赛 · ${counts.members} 名参赛人`
+                      : `团体赛 · ${counts.registrations} 支队伍 · ${counts.members} 名队员`}
                   </span>
                 </div>
-                <Overview c={c} teams={list} items={rows} />
+                <Overview c={c} counts={counts} />
                 <div className="contest-amount">
-                  已核定报销<strong>{yuan(total(rows))}</strong>
+                  已核定报销<strong>{yuan(counts.approved)}</strong>
                 </div>
                 {c.note && <p>{c.note}</p>}
+                <ContestDocuments c={c} list={documents} />
               </section>
             ),
           },
-          { key: 'teams', label: '参赛队伍', children: <Lineup c={c} list={list} items={rows} /> },
-          { key: 'link', label: '收集入口', children: <CollectionSettings c={c} /> },
+          {
+            key: 'registrations',
+            label: '参赛名单',
+            children: (
+              <AdminData<LineupData> path={base + '/registrations'} interval={30000}>
+                {(data) => <Lineup c={c} lineup={data} />}
+              </AdminData>
+            ),
+          },
+          {
+            key: 'link',
+            label: '收集入口',
+            children: (
+              <AdminData<ReceiptSummary[]> path={base + '/receipts'} interval={30000}>
+                {(data) => <CollectionSettings c={c} list={data} />}
+              </AdminData>
+            ),
+          },
           ...types.map((k) => ({
             key: k,
             label: titles[k],
-            children: tab === k && (
-              <ReviewList c={c} teams={list} items={rows.filter((v) => v.type === k)} type={k} />
-            ),
+            children: tab === k && <ReviewList c={c} type={k} />,
           })),
-          { key: 'export', label: '汇总与导出', children: <Exports c={c} teams={list} items={rows} /> },
+          {
+            key: 'export',
+            label: '汇总与导出',
+            children: (
+              <AdminData<FinanceData> path={base + '/summary'} interval={30000}>
+                {(data) => <Exports c={c} {...data} />}
+              </AdminData>
+            ),
+          },
         ]}
       />
     </>

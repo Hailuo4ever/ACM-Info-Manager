@@ -5,6 +5,7 @@ import {
   Alert,
   Button,
   Card,
+  Checkbox,
   Form,
   Input,
   Modal,
@@ -28,32 +29,44 @@ import {
   titles,
   yuan,
   cents,
+  compareAmounts,
+  registrationLabels,
   type Entry,
-  type PublicTeam,
+  type NamedPerson,
+  type PublicRegistration,
   type History,
   type Kind,
   type Material,
+  type MaterialCheck,
   type PublicItem,
 } from '@club/shared'
 import { api, post, report, batchId } from './api'
-import { Field, PageLoading, State, options, named, useLeaveWarning } from './ui'
+import { DateInput, Field, PageLoading, State, options, named, useLeaveWarning } from './ui'
 import { FilePreview } from './FilePreview'
 import { MaterialPicker, materialKinds } from './MaterialPicker'
 import { Brand, ThemeButton } from './appearance'
-import { ownerFields, ownerOptions } from './ownership'
+import { wholeTeam, ownerFields, ownerOptions } from './ownership'
 import { entryDraft, readDraft, storeDraft, supplementDraft, type SubmissionDraft } from './submissionDraft'
 import './collection.css'
 
 export const receiptLink = (token: string) => `${location.origin}/r/${token}`
-type Submitted = { id: number; receipt: number; token?: string }
+type Submitted = { id: string; receipt: string; token?: string }
 async function validateAmount(_: unknown, value = '') {
   if (!value.trim()) throw Error('请输入申报金额')
   if (!cents(value)) throw Error('申报金额须大于零')
 }
 
+function enteredAmount(value?: string) {
+  try {
+    return value ? cents(value) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function Submission({
   entry,
-  team,
+  registration,
   submitter,
   type,
   done,
@@ -63,29 +76,39 @@ export function Submission({
   supplement,
 }: {
   entry: Pick<Entry, 'slug' | 'categories' | 'prizes'>
-  team: PublicTeam
-  submitter: number | null
+  submitter: string | null
   type: Kind
   done: (data: Submitted) => void
   cancel: () => void
   ref?: Ref<() => void>
-  admin?: { contest: number; teachers: PublicTeam['people'] }
-  supplement?: { receipt: number; item: PublicItem }
-}) {
+  admin?: { contest: string; teachers: NamedPerson[] }
+} & (
+  | { registration: PublicRegistration; supplement?: undefined }
+  | { registration?: undefined; supplement: { receipt: string; item: PublicItem } }
+)) {
   const award = type === 'awards'
   const key = supplement
     ? supplementDraft(supplement.receipt, supplement.item)
     : submitter
-      ? entryDraft(entry.slug, team.id, submitter, type)
+      ? entryDraft(entry.slug, registration.id, submitter, type)
       : undefined
-  const defaultOwner = award ? 0 : submitter || 0
+  const personal = registration?.kind === 'individual' ? registration.member : undefined
+  const defaultOwner = personal ?? (award ? wholeTeam : (submitter ?? wholeTeam))
+  const chooseOwner = !personal || (award && !!admin?.teachers.length)
   const [draft] = useState(() => (key ? readDraft(key) : undefined))
   const [batch] = useState(() => draft?.batch ?? batchId()),
     [started] = useState(() => draft?.started ?? Date.now()),
     [files, change] = useState<Material[]>(draft?.files ?? []),
     [fields, setFields] = useState<SubmissionDraft['values']>(() => {
       const initial: SubmissionDraft['values'] = { owner: defaultOwner, ...draft?.values }
-      if (initial.owner && !team.people.some((p) => p.id === initial.owner)) initial.owner = undefined
+      if (personal) initial.owner = personal
+      if (
+        initial.owner &&
+        initial.owner !== wholeTeam &&
+        registration?.kind === 'team' &&
+        !registration.people.some((p) => p.id === initial.owner)
+      )
+        initial.owner = undefined
       const choices = award ? [...entry.prizes, '__other'] : entry.categories
       if (initial.category && !choices.includes(initial.category)) initial.category = undefined
       return initial
@@ -97,8 +120,45 @@ export function Submission({
   const endpoint = supplement
     ? `public/receipts/${supplement.receipt}`
     : admin
-      ? 'admin'
+      ? `admin/contests/${admin.contest}`
       : `public/s/${entry.slug}`
+  const checkEnabled = !award && !admin && files.length > 0
+  const context = supplement
+    ? { item: supplement.item.id, version: supplement.item.version }
+    : {
+        registration: registration.id,
+        submitter,
+        owner: personal ?? (fields.owner === wholeTeam ? null : (fields.owner ?? null)),
+        category: fields.category,
+      }
+  const checkInput = { batch, files, ...context }
+  const [retrying, setRetrying] = useState(false)
+  const recognition = useQuery({
+    queryKey: ['upload-check', endpoint, checkInput],
+    enabled: checkEnabled && !saving,
+    queryFn: () => api<MaterialCheck[]>(endpoint + '/check', checkInput),
+    staleTime: Infinity,
+    refetchInterval: (query) =>
+      !query.state.error && query.state.data?.some((file) => file.pending) ? 1000 : false,
+    gcTime: 0,
+  })
+  const checks = recognition.data ?? []
+  const checking = checkEnabled && (retrying || !recognition.data || checks.some((file) => file.pending))
+  const { totals, issues } = compareAmounts(checks, supplement?.item.cents ?? enteredAmount(fields.amount))
+  const flagged = issues.length > 0 || checks.some((file) => file.issues.length)
+  const needsNote = flagged || (checks.length > 0 && !!fields.reported)
+  const checkBlocked = checking || !!recognition.error || recognition.isPaused
+  async function retryRecognition() {
+    setRetrying(true)
+    try {
+      await api(endpoint + '/check', { ...checkInput, retry: true })
+      await recognition.refetch()
+    } catch (error) {
+      report(error)
+    } finally {
+      setRetrying(false)
+    }
+  }
   const busy = uploading || saving
   const [attempted, setAttempted] = useState(false)
   const picker = useRef<HTMLDivElement>(null)
@@ -136,14 +196,14 @@ export function Submission({
     done(result)
   }
   async function submit(values: {
-    owner: number
+    owner: string
     amount: string
     note?: string
     category: string
     custom?: string
     awardDate?: string
   }) {
-    if (busy || errors) return
+    if (busy || errors || checkBlocked) return
     if (missing.length || emptySupplement) {
       setAttempted(true)
       picker.current?.scrollIntoView({ block: 'center' })
@@ -151,7 +211,7 @@ export function Submission({
     }
     save(true)
     try {
-      const base = { files, batch, note: values.note || '' }
+      const base = { files, batch, note: values.note || '', reported: checks.length > 0 && !!fields.reported }
       if (supplement) {
         finish(
           await post<Submitted>(endpoint + '/supplement', {
@@ -164,23 +224,25 @@ export function Submission({
       }
       const input = {
         ...base,
-        team: team.id,
+        registration: registration.id,
         submitter,
-        ...ownerFields(values.owner),
+        ...ownerFields(chooseOwner ? values.owner : defaultOwner),
         cents: award ? 0 : cents(values.amount),
         category: values.category === '__other' ? values.custom : values.category,
         awardDate: values.awardDate,
       }
-      const submitPath = admin ? `admin/contests/${admin.contest}/${type}` : `${endpoint}/${type}`
-      const send = () => post<Submitted>(submitPath, input)
+      const send = () => post<Submitted>(`${endpoint}/${type}`, input)
       // Serialize the first receipt cookie across tabs for the same submitter.
       const submitted =
         !admin && navigator.locks
-          ? await navigator.locks.request(`collection/${team.id}/${submitter}`, send)
+          ? await navigator.locks.request(`collection/${registration.id}/${submitter}`, send)
           : await send()
       finish(submitted)
     } catch (e) {
       report(e)
+      // A lost response may follow a successful commit. Keep the batch available for an idempotent retry.
+      if (checkEnabled && e instanceof Error && 'status' in e && (e.status === 400 || e.status === 409))
+        void recognition.refetch()
     } finally {
       save(false)
     }
@@ -220,9 +282,11 @@ export function Submission({
         <Alert type="warning" message={supplement.item.reason} showIcon />
       ) : (
         <>
-          <Field name="owner" need label={award ? '获奖对象' : '费用归属'}>
-            <Select options={ownerOptions(team, award, submitter, admin?.teachers)} />
-          </Field>
+          {chooseOwner && (
+            <Field name="owner" need label={award ? '获奖对象' : '费用归属'}>
+              <Select options={ownerOptions(registration, award, submitter, admin?.teachers)} />
+            </Field>
+          )}
           {award ? (
             <>
               <Field name="category" label="获得奖项" need>
@@ -237,7 +301,7 @@ export function Submission({
                 }
               </Form.Item>
               <Field name="awardDate" label="获奖时间（选填）">
-                <Input type="date" />
+                <DateInput />
               </Field>
             </>
           ) : (
@@ -264,6 +328,7 @@ export function Submission({
           batch={batch}
           award={award}
           missing={attempted ? missing : []}
+          checks={checks}
           files={files}
           change={change}
           disabled={busy}
@@ -279,9 +344,68 @@ export function Submission({
       <p className="muted file-guide">
         {!award && !supplement && '每组至少一张发票和一份凭证。'}PDF、JPG 或 PNG，单份上限 20 MB。
       </p>
-      <Field name="note" label={supplement ? '补充说明' : '备注（选填）'}>
-        <Input.TextArea rows={2} maxLength={500} />
-      </Field>
+      {checkEnabled && (
+        <div className="upload-check" aria-live="polite">
+          {recognition.error || recognition.isPaused ? (
+            <div role="alert">
+              {recognition.error?.message || '网络连接中断，请重新核对材料。'}
+              <Button type="link" onClick={() => recognition.refetch()}>
+                重新核对
+              </Button>
+            </div>
+          ) : checking ? (
+            <span role="status">正在识别材料，可继续填写或上传附件。</span>
+          ) : (
+            <>
+              {totals.length > 0 && (
+                <div className="reading-totals">
+                  {totals.map((total) => (
+                    <span key={total.kind}>
+                      {supplement && '补件后'}
+                      {total.kind === '发票' ? '发票合计' : '截图实付合计'} <b>{yuan(total.cents)}</b>
+                    </span>
+                  ))}
+                </div>
+              )}
+              {issues.map((issue) => (
+                <div className="danger" key={issue}>
+                  {issue}
+                </div>
+              ))}
+              {checks.some((file) => file.failed) && (
+                <Button size="small" onClick={retryRecognition}>
+                  重试识别
+                </Button>
+              )}
+              {flagged ? (
+                <span>请核对标记的材料。原件和申报无误时，填写补充说明后提交。</span>
+              ) : (
+                checks.length > 0 && (
+                  <Form.Item name="reported" valuePropName="checked" noStyle>
+                    <Checkbox>识别结果有误</Checkbox>
+                  </Form.Item>
+                )
+              )}
+            </>
+          )}
+        </div>
+      )}
+      <Form.Item
+        key={needsNote ? 'required-note' : 'note'}
+        name="note"
+        label={needsNote ? '补充说明（必填）' : supplement ? '补充说明' : '备注（选填）'}
+        rules={
+          needsNote
+            ? [{ required: true, whitespace: true, message: '请填写补充说明，说明识别差异和实际情况' }]
+            : []
+        }
+      >
+        <Input.TextArea
+          rows={needsNote ? 3 : 2}
+          maxLength={500}
+          placeholder={needsNote ? '请注明涉及的附件、实际金额和差异原因' : undefined}
+        />
+      </Form.Item>
       {!supplement && !admin && <p className="muted">提交后仅可查看，修改请联系管理员。</p>}
       {key && dirty && (
         <p className={stored ? 'muted' : 'danger'} role="status">
@@ -292,29 +416,60 @@ export function Submission({
         <Button disabled={busy} onClick={requestCancel}>
           返回
         </Button>
-        <Button type="primary" htmlType="submit" disabled={uploading || errors} loading={saving}>
+        <Button
+          type="primary"
+          htmlType="submit"
+          disabled={uploading || errors || checkBlocked}
+          loading={saving}
+        >
           确认提交 <ArrowRightOutlined aria-hidden />
         </Button>
       </div>
     </Form>
   )
 }
+function invalidLink(error: Error | null) {
+  return error && 'status' in error && (error.status === 403 || error.status === 404)
+}
+
+function RetryLoading({ retry, loading }: { retry: () => void; loading: boolean }) {
+  return (
+    <Result
+      status="warning"
+      title="暂时无法连接服务器"
+      subTitle="请检查网络后重试。"
+      extra={
+        <Button type="primary" loading={loading} onClick={retry}>
+          重新加载
+        </Button>
+      }
+    />
+  )
+}
+
 function PublicEntry() {
   const { slug } = useParams(),
-    [teamId, chooseTeam] = useState<number>(),
-    [person, choose] = useState<number>(),
+    [registrationId, chooseRegistration] = useState<string>(),
+    [person, choose] = useState<string>(),
     [type, start] = useState<Kind>(),
     [sent, setSent] = useState<Submitted>()
-  const { data: c, error } = useQuery({
+  const {
+    data: c,
+    error,
+    refetch,
+    isFetching,
+    isPaused,
+  } = useQuery({
     queryKey: ['entry', slug],
     queryFn: () => api<Entry>(`public/s/${slug}`),
     refetchInterval: type || sent ? false : 30000,
     refetchOnWindowFocus: !type,
   })
-  if (error) return <Result title="收集链接已失效" subTitle="请向管理员获取当前链接。" />
+  if (invalidLink(error)) return <Result title="收集链接已失效" subTitle="请向管理员获取当前链接。" />
+  if (!c && (error || isPaused)) return <RetryLoading retry={refetch} loading={isFetching} />
   if (!c) return <PageLoading />
-  const t = c.teams.find((t) => t.id === teamId),
-    p = t?.people.find((p) => p.id === person)
+  const t = c.registrations.find((r) => r.id === registrationId)
+  const p = t?.kind === 'individual' ? { id: t.member, name: t.name } : t?.people.find((p) => p.id === person)
   return (
     <>
       <div className="entry-heading">
@@ -325,6 +480,17 @@ function PublicEntry() {
           </div>
         )}
       </div>
+      {error && !sent && (
+        <Alert
+          type="warning"
+          message="暂时无法更新收集状态"
+          action={
+            <Button loading={isFetching} onClick={() => refetch()}>
+              重试
+            </Button>
+          }
+        />
+      )}
       {sent ? (
         <Card>
           <div className="success">
@@ -357,12 +523,13 @@ function PublicEntry() {
       ) : type && t && p ? (
         <Card>
           <b className="submitter">
-            {t.name} · {p.name}
+            {t.kind === 'team' && `${t.name} · `}
+            {p.name}
           </b>
           {c[type].note && <p className="entry-note">{c[type].note}</p>}
           <Submission
             entry={c}
-            team={t}
+            registration={t}
             submitter={p.id}
             type={type}
             done={(result) => {
@@ -375,35 +542,37 @@ function PublicEntry() {
       ) : (
         <>
           <Card>
-            {c.teams.length ? (
+            {c.registrations.length ? (
               <Form className="identity" layout="vertical">
-                <Form.Item label="我的队伍">
+                <Form.Item label={c.solo ? '我的姓名' : '我的队伍'}>
                   <Select
-                    aria-label="我的队伍"
+                    aria-label={c.solo ? '我的姓名' : '我的队伍'}
                     showSearch
                     optionFilterProp="label"
-                    placeholder="请选择队伍"
-                    options={named(c.teams)}
-                    value={teamId}
+                    placeholder={c.solo ? '请选择姓名' : '请选择队伍'}
+                    options={named(registrationLabels(c.registrations))}
+                    value={registrationId}
                     onChange={(v) => {
-                      chooseTeam(v)
+                      chooseRegistration(v)
                       choose(undefined)
                     }}
                   />
                 </Form.Item>
-                <Form.Item label="我的姓名">
-                  <Select
-                    aria-label="我的姓名"
-                    disabled={!t}
-                    placeholder="请选择姓名"
-                    options={named(t?.people || [])}
-                    value={person}
-                    onChange={choose}
-                  />
-                </Form.Item>
+                {!c.solo && (
+                  <Form.Item label="我的姓名">
+                    <Select
+                      aria-label="我的姓名"
+                      disabled={!t}
+                      placeholder="请选择姓名"
+                      options={named(t?.kind === 'team' ? t.people : [])}
+                      value={person}
+                      onChange={choose}
+                    />
+                  </Form.Item>
+                )}
               </Form>
             ) : (
-              <p>当前没有开放的队伍</p>
+              <p>{c.solo ? '当前没有开放的参赛人' : '当前没有开放的队伍'}</p>
             )}
             {types.map((k) => (
               <button
@@ -437,27 +606,45 @@ function PublicEntry() {
 function Receipt() {
   const { token, id } = useParams(),
     [selected, select] = useState<PublicItem>()
-  const { data: r, error } = useQuery({
+  const {
+    data: r,
+    error,
+    refetch,
+    isFetching,
+    isPaused,
+  } = useQuery({
     queryKey: ['receipt', token || id],
     queryFn: async () => {
-      const key = token ? (await api<{ id: number }>('public/receipts/open', { token })).id : id
+      const key = token ? (await api<{ id: string }>('public/receipts/open', { token })).id : id
       return api<History>(`public/receipts/${key}`)
     },
   })
-  if (error) return <Result title="回执已失效或本机未保存" subTitle="请联系管理员核实并重发私密回执。" />
+  if (invalidLink(error))
+    return <Result title="回执已失效或本机未保存" subTitle="请联系管理员核实并重发私密回执。" />
+  if (!r && (error || isPaused)) return <RetryLoading retry={refetch} loading={isFetching} />
   if (!r) return <PageLoading />
   return (
     <>
       <div className="entry-heading">
         <Link to={`/s/${r.slug}`}>‹ 返回比赛</Link>
         <h1>{r.name}</h1>
-        {r.team} · {r.person}　私密回执 #{r.id}
+        {[r.team, r.person].filter(Boolean).join(' · ')}　私密回执 #{r.id}
       </div>
+      {error && (
+        <Alert
+          type="warning"
+          message="暂时无法更新回执"
+          action={
+            <Button loading={isFetching} onClick={() => refetch()}>
+              重试
+            </Button>
+          }
+        />
+      )}
       {selected ? (
         <Card>
           <Submission
             entry={{ slug: r.slug, categories: [], prizes: [] }}
-            team={{ id: 0, name: r.team, people: [] }}
             submitter={null}
             type={selected.type}
             supplement={{ receipt: r.id, item: selected }}
@@ -488,7 +675,7 @@ function Receipt() {
               </p>
             ))}
             {v.reason && <Alert message={v.reason} type="warning" />}
-            {v.status === '需补件' && r[v.type].mode !== '归档' && (
+            {v.status === '需补件' && (
               <Button type="primary" block onClick={() => select(v)}>
                 {readDraft(supplementDraft(r.id, v)) ? '继续补件' : '追加补件'}
               </Button>

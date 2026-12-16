@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
   Button,
   Form,
@@ -6,17 +6,50 @@ import {
   Modal,
   Space,
   message,
+  Alert,
+  Spin,
   Empty,
   Table,
   Card,
   type TableColumnsType,
   type ButtonProps,
 } from 'antd'
-import type { Board } from '@club/shared'
-import { report } from './api'
+import { useQuery } from '@tanstack/react-query'
+import { api, report } from './api'
 
-export const Context = createContext<Board | null>(null)
-export const useBoard = () => useContext(Context)!
+export function AdminData<T>({
+  path,
+  interval,
+  children,
+}: {
+  path: string
+  interval?: number | ((data: T) => number | false)
+  children: (data: T) => ReactNode
+}) {
+  const { data, error, isPending, refetch } = useQuery({
+    queryKey: ['admin', path],
+    queryFn: () => api<T>('admin/' + path),
+    // Reopened forms must take their initial version from a fresh response.
+    gcTime: 0,
+    refetchInterval: ({ state }) => {
+      if (!state.data || state.error || !interval) return false
+      return typeof interval === 'function' ? interval(state.data) : interval
+    },
+  })
+  if (isPending) return <Spin delay={150} />
+  return (
+    <>
+      {error && (
+        <Alert
+          type="error"
+          message={error.message}
+          action={<Button onClick={() => refetch()}>重试</Button>}
+        />
+      )}
+      {data && children(data)}
+    </>
+  )
+}
 export function Heading({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="heading">
@@ -41,21 +74,32 @@ export function Editor<T extends object = Record<string, unknown>>({
   initial?: object
   children: ReactNode
   onSave: (value: T) => Promise<unknown>
-  onOpen?: () => void
+  onOpen?: () => void | Promise<void>
   width?: number
   button?: ButtonProps
   submit?: string
 }) {
   const [open, set] = useState(false),
+    [preparing, prepare] = useState(false),
     [busy, loading] = useState(false)
   const [form] = Form.useForm<T>()
   return (
     <>
       <Button
         {...button}
-        onClick={() => {
-          onOpen?.()
-          set(true)
+        loading={preparing}
+        onClick={async () => {
+          try {
+            if (onOpen) {
+              prepare(true)
+              await onOpen()
+            }
+            set(true)
+          } catch (e) {
+            report(e)
+          } finally {
+            prepare(false)
+          }
         }}
       >
         {trigger ?? title}
@@ -94,7 +138,7 @@ export function Editor<T extends object = Record<string, unknown>>({
     </>
   )
 }
-export function Listing<T extends { id: number }>({
+export function Listing<T extends { id: string }>({
   rows,
   columns,
   card,
