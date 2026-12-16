@@ -25,6 +25,7 @@ import { competition } from './contests.ts'
 import { allRegistrations } from './registrations.ts'
 import { authorize, hasReceipt, receiptForSubmitter, remember } from './receipts.ts'
 import { upload, attach, stagedFiles, verifyKinds } from './attachments.ts'
+import type { Recognize } from '@club/recognition'
 import { checkUploads, requireExplanation, uploadScanner } from './recognition.ts'
 
 export function records(s: Store, type: Kind, contest?: string, confirmed = false) {
@@ -85,14 +86,14 @@ function markReceived(s: Store, t: Registration, type: Kind, owner: string | nul
       .where(eq(registrations.id, t.id))
       .run()
 }
-export function collectionRoutes(app: App, s: Store) {
+export function collectionRoutes(app: App, s: Store, read: Recognize) {
   const { db } = s,
     entry = '/api/public/s/:slug',
     receipt = '/api/public/receipts/:id',
     admin = '/api/admin/contests/:id'
   const getItem = (key: string) => required(db.select().from(items).where(eq(items.id, key)).get())
   const adminScope = (req: FastifyRequest, c: Contest) => `a/${req.user.id}/${c.id}`
-  const scan = uploadScanner(app, s)
+  const scan = uploadScanner(app, s, read)
   const bySlug = (req: FastifyRequest) =>
     competition(
       s,

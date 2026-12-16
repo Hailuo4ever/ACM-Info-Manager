@@ -36,6 +36,7 @@ import { build } from '../src/app.ts'
 import { backup, restore } from '../src/backup.ts'
 import { filePath, clearTemporary } from '../src/attachments.ts'
 import { open } from '../src/core.ts'
+import type { Recognize } from '@club/recognition'
 import { runNext } from '../src/recognition.ts'
 import { paymentDetails } from '../src/payment.ts'
 import { jobs, files, people as directory } from '../src/schema.ts'
@@ -101,16 +102,16 @@ function browser() {
 let staff: ReturnType<typeof browser>
 const lineup = (base: string) => staff.json<LineupData>(base + '/registrations')
 const itemDetails = (id: string) => staff.json<ReviewDetails>(`${admin}/items/${id}`)
+const recognize = vi.fn<Recognize>()
 beforeEach(async () => {
-  vi.stubEnv('OCR_URL', 'http://127.0.0.1:1')
+  recognize.mockReset().mockRejectedValue(new TypeError('offline'))
   dir = mkdtempSync(join(tmpdir(), 'acm-collection-'))
-  app = await build(dir, pass)
+  app = await build(dir, pass, false, recognize)
   staff = browser()
   await staff.send('/api/auth/login', { login: 'admin', password: pass })
 })
 afterEach(async () => {
   await app.close()
-  vi.unstubAllEnvs()
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -410,61 +411,52 @@ it('requires a supplement note for a changed total and allows cleanup after coll
   const { base, gates, registration, a } = await fixture()
   const guest = browser()
   const batch = randomId()
-  const recognize = vi.spyOn(globalThis, 'fetch')
-  try {
-    recognize.mockResolvedValueOnce(Response.json({ invoices: [ticket], missed: [] }))
-    const r = await guest.submitExpense({
-      batch,
-      registration,
-      submitter: a,
-      owner: a,
-      category: '铁路交通费',
-      cents: 25550,
-      files: [
-        await guest.upload(batch, '发票'),
-        await guest.upload(batch, '凭证', entry, Buffer.from('%PDF-order')),
-      ],
-    })
-    await staff.send(`${admin}/items/${r.id}/review`, { version: 1, status: '需补件', reason: '补交车票' })
-    const path = `${publicPath}/receipts/${r.receipt}`
-    const extra = randomId()
-    const files = [await guest.upload(extra, '发票', path, Buffer.from('%PDF-extra'))]
-    const supplement = { batch: extra, version: 2, item: r.id, files }
-    recognize.mockResolvedValueOnce(
-      Response.json({ invoices: [{ ...ticket, number: '99001122', cents: 5000 }], missed: [] }),
-    )
-    const check = await guest.readings(supplement, path)
-    expect(check).toMatchObject([{ cents: 5000, priorCents: 25550, issues: [] }])
-    await guest.send(path + '/supplement', supplement, 400)
-    await guest.send(path + '/supplement', { ...supplement, note: '增加一张 50 元车票，请核对。' })
-    expect((await itemDetails(r.id)).item.additions[0].uploadIssues?.join()).toContain('305.50')
-    const storage = admin + '/storage'
-    const before = await staff.json<StorageReport>(storage)
-    await staff.send(base + '/collection', { ...gates, expenses: { mode: '归档' } }, 400)
-    await staff.send(base + '/collection', { ...gates, expenses: { mode: '关闭' } })
-    await staff.send(storage + '/delete', { keys: [before.files[0].key] })
-    expect((await staff.json<StorageReport>(storage)).files).toHaveLength(before.files.length - 1)
-  } finally {
-    recognize.mockRestore()
-  }
+  recognize.mockResolvedValueOnce({ invoices: [ticket], missed: [] })
+  const r = await guest.submitExpense({
+    batch,
+    registration,
+    submitter: a,
+    owner: a,
+    category: '铁路交通费',
+    cents: 25550,
+    files: [
+      await guest.upload(batch, '发票'),
+      await guest.upload(batch, '凭证', entry, Buffer.from('%PDF-order')),
+    ],
+  })
+  await staff.send(`${admin}/items/${r.id}/review`, { version: 1, status: '需补件', reason: '补交车票' })
+  const path = `${publicPath}/receipts/${r.receipt}`
+  const extra = randomId()
+  const files = [await guest.upload(extra, '发票', path, Buffer.from('%PDF-extra'))]
+  const supplement = { batch: extra, version: 2, item: r.id, files }
+  recognize.mockResolvedValueOnce({ invoices: [{ ...ticket, number: '99001122', cents: 5000 }], missed: [] })
+  const check = await guest.readings(supplement, path)
+  expect(check).toMatchObject([{ cents: 5000, priorCents: 25550, issues: [] }])
+  await guest.send(path + '/supplement', supplement, 400)
+  await guest.send(path + '/supplement', { ...supplement, note: '增加一张 50 元车票，请核对。' })
+  expect((await itemDetails(r.id)).item.additions[0].uploadIssues?.join()).toContain('305.50')
+  const storage = admin + '/storage'
+  const before = await staff.json<StorageReport>(storage)
+  await staff.send(base + '/collection', { ...gates, expenses: { mode: '归档' } }, 400)
+  await staff.send(base + '/collection', { ...gates, expenses: { mode: '关闭' } })
+  await staff.send(storage + '/delete', { keys: [before.files[0].key] })
+  expect((await staff.json<StorageReport>(storage)).files).toHaveLength(before.files.length - 1)
 })
 
 it('recognizes uploads once and enforces current amounts, attribution and reported errors at submission', async () => {
   const { a, b, registration, base } = await fixture()
   const guest = browser()
   const batch = randomId()
-  const pending = Promise.withResolvers<Response>()
-  const recognize = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(pending.promise)
+  const pending = Promise.withResolvers<unknown>()
+  recognize.mockReturnValueOnce(pending.promise)
   try {
     const invoice = await guest.file(`${entry}/uploads?batch=${batch}&kind=发票`, '火车票.pdf')
     await vi.waitFor(() => expect(recognize).toHaveBeenCalledTimes(1))
-    recognize.mockResolvedValueOnce(
-      Response.json({
-        invoices: [],
-        missed: [],
-        pages: [{ page: 1, source: 'OCR', rows: ['支付成功', '-255.50', '交易单号 1234567890123456'] }],
-      }),
-    )
+    recognize.mockResolvedValueOnce({
+      invoices: [],
+      missed: [],
+      pages: [{ page: 1, source: 'OCR', rows: ['支付成功', '-255.50', '交易单号 1234567890123456'] }],
+    })
     const proof = await guest.file(
       `${entry}/uploads?batch=${batch}&kind=凭证`,
       '付款.png',
@@ -491,7 +483,7 @@ it('recognizes uploads once and enforces current amounts, attribution and report
     )!
     expect(busy.busy).toBe(true)
     await staff.send(admin + '/storage/delete', { keys: [busy.key] }, 409)
-    pending.resolve(Response.json({ invoices: [{ ...ticket, printedId: 'private-id' }], missed: [] }))
+    pending.resolve({ invoices: [{ ...ticket, printedId: 'private-id' }], missed: [] })
     const checks = await guest.readings(input)
     expect(checks).toMatchObject([
       { cents: 25550, issues: [] },
@@ -518,8 +510,7 @@ it('recognizes uploads once and enforces current amounts, attribution and report
     expect(recognize).toHaveBeenCalledTimes(2)
     await guest.send(entry + '/check', input, 409)
   } finally {
-    pending.resolve(Response.json({ invoices: [], missed: [1] }))
-    recognize.mockRestore()
+    pending.resolve({ invoices: [], missed: [1] })
   }
 })
 
@@ -539,40 +530,33 @@ it('retries interrupted draft checks, keeps explanations on the right revision a
       await guest.upload(batch, '凭证', entry, Buffer.from('%PDF-order')),
     ],
   }
-  const recognize = vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new TypeError('offline'))
-  try {
-    expect(await guest.readings(input)).toMatchObject([{ failed: true }])
-    await guest.send(entry + '/expenses', input, 400)
-    recognize.mockResolvedValueOnce(
-      Response.json({ invoices: [{ ...ticket, operation: '改签' }], missed: [] }),
-    )
-    await guest.send(entry + '/check', { ...input, retry: true })
-    expect((await guest.readings(input))[0].issues.join(' ')).toContain('改签')
-    await guest.send(entry + '/expenses', input, 400)
-    const note = '去程改签，票面 255.50 元。'
-    const r = await guest.json<Receipt>(entry + '/expenses', { ...input, note })
-    const initial = (await itemDetails(r.id)).item
-    expect(initial.note).toBe(note)
-    expect(initial.uploadIssues?.join(' ')).toContain('改签')
-    await staff.send(`${admin}/items/${r.id}/review`, { version: 1, status: '需补件', reason: '补充票据' })
-    const path = `${publicPath}/receipts/${r.receipt}`
-    const next = randomId()
-    const addition = { batch: next, version: 2, item: r.id, files: [await guest.upload(next, '发票', path)] }
-    await browser().send(path + '/check', addition, 403)
-    recognize.mockResolvedValueOnce(Response.json({ invoices: [ticket], missed: [2] }))
-    const issues = (await guest.readings(addition, path))[0].issues.join(' ')
-    expect(issues).toContain('疑似重票')
-    expect(issues).toContain('第 2 页需复核')
-    expect(issues).not.toContain('#')
-    await guest.send(path + '/supplement', addition, 400)
-    await guest.send(path + '/supplement', { ...addition, note: '第二页为改签说明' })
-    const updated = (await itemDetails(r.id)).item
-    expect(updated.note).toBe(note)
-    expect(updated.additions[0].uploadIssues?.join(' ')).toContain('第 2 页需复核')
-    expect(updated.additions[0].note).toBe('第二页为改签说明')
-  } finally {
-    recognize.mockRestore()
-  }
+  expect(await guest.readings(input)).toMatchObject([{ failed: true }])
+  await guest.send(entry + '/expenses', input, 400)
+  recognize.mockResolvedValueOnce({ invoices: [{ ...ticket, operation: '改签' }], missed: [] })
+  await guest.send(entry + '/check', { ...input, retry: true })
+  expect((await guest.readings(input))[0].issues.join(' ')).toContain('改签')
+  await guest.send(entry + '/expenses', input, 400)
+  const note = '去程改签，票面 255.50 元。'
+  const r = await guest.json<Receipt>(entry + '/expenses', { ...input, note })
+  const initial = (await itemDetails(r.id)).item
+  expect(initial.note).toBe(note)
+  expect(initial.uploadIssues?.join(' ')).toContain('改签')
+  await staff.send(`${admin}/items/${r.id}/review`, { version: 1, status: '需补件', reason: '补充票据' })
+  const path = `${publicPath}/receipts/${r.receipt}`
+  const next = randomId()
+  const addition = { batch: next, version: 2, item: r.id, files: [await guest.upload(next, '发票', path)] }
+  await browser().send(path + '/check', addition, 403)
+  recognize.mockResolvedValueOnce({ invoices: [ticket], missed: [2] })
+  const issues = (await guest.readings(addition, path))[0].issues.join(' ')
+  expect(issues).toContain('疑似重票')
+  expect(issues).toContain('第 2 页需复核')
+  expect(issues).not.toContain('#')
+  await guest.send(path + '/supplement', addition, 400)
+  await guest.send(path + '/supplement', { ...addition, note: '第二页为改签说明' })
+  const updated = (await itemDetails(r.id)).item
+  expect(updated.note).toBe(note)
+  expect(updated.additions[0].uploadIssues?.join(' ')).toContain('第 2 页需复核')
+  expect(updated.additions[0].note).toBe('第二页为改签说明')
 })
 
 it('reads a single successful debit from a submitted proof without changing the invoice jobs', async () => {
@@ -604,20 +588,13 @@ it('reads a single successful debit from a submitted proof without changing the 
     '支付时间　2026年11月14日16:50:32',
     '交易单号　12345678901234567890',
   ]
-  const recognize = vi.spyOn(globalThis, 'fetch')
-  try {
-    recognize.mockResolvedValueOnce(
-      Response.json({ invoices: [], missed: [], pages: [{ page: 1, source: 'OCR', rows }] }),
-    )
-    expect(await staff.json(preview)).toEqual({
-      payment: { channel: '微信支付', merchant: '示例酒店', cents: 35900, paidAt: '2026-11-14 16:50:32' },
-    })
-    expect((await itemDetails(id)).jobs).toHaveLength(1)
-    recognize.mockRejectedValueOnce(new TypeError('offline'))
-    await staff.send(preview, undefined, 503)
-  } finally {
-    recognize.mockRestore()
-  }
+  recognize.mockResolvedValueOnce({ invoices: [], missed: [], pages: [{ page: 1, source: 'OCR', rows }] })
+  expect(await staff.json(preview)).toEqual({
+    payment: { channel: '微信支付', merchant: '示例酒店', cents: 35900, paidAt: '2026-11-14 16:50:32' },
+  })
+  expect((await itemDetails(id)).jobs).toHaveLength(1)
+  recognize.mockRejectedValueOnce(new TypeError('offline'))
+  await staff.send(preview, undefined, 503)
   expect(
     paymentDetails(['支付宝', '示例航空公司', '-1,120.30', '交易成功', '付款时间　2026-09-0116:02:31']),
   ).toMatchObject({ cents: 112030, channel: '支付宝', paidAt: '2026-09-01 16:02:31' })
@@ -646,7 +623,6 @@ it('reprocesses eligible invoices, keeps corrections and never exposes travel da
   const { a, registration, base, gates } = await fixture()
   const guest = browser()
   const db = open(dir)
-  const recognize = vi.spyOn(globalThis, 'fetch')
   const bill: Invoice = {
     type: '铁路电子客票',
     number: '00000001',
@@ -668,7 +644,7 @@ it('reprocesses eligible invoices, keeps corrections and never exposes travel da
     pages: [2],
     uncertain: false,
   }
-  const run = () => runNext(db, 'http://ocr.local')
+  const run = () => runNext(db, recognize)
   const retry = `${base}/ocr/retry`
   const printedId = '1101012000****123X'
   try {
@@ -679,13 +655,11 @@ it('reprocesses eligible invoices, keeps corrections and never exposes travel da
         await guest.upload(batch, '发票', entry, Buffer.from(`%PDF-1.7\ninvoice${i}\n%%EOF`)),
         await guest.upload(batch, '凭证'),
       ]
-      recognize.mockResolvedValueOnce(
-        Response.json({
-          invoices: [{ ...bill, printedId, number: `0000000${i}` }],
-          missed: [],
-          ignored: [1],
-        }),
-      )
+      recognize.mockResolvedValueOnce({
+        invoices: [{ ...bill, printedId, number: `0000000${i}` }],
+        missed: [],
+        ignored: [1],
+      })
       records.push(
         await guest.submitExpense({
           registration,
@@ -728,13 +702,11 @@ it('reprocesses eligible invoices, keeps corrections and never exposes travel da
       ids: [original[3].id, original[4].id],
     })
     expect(await staff.json(retry, {})).toMatchObject({ queued: 0, skipped: 5 })
-    recognize.mockResolvedValueOnce(
-      Response.json({ invoices: [{ ...bill, number: '88888888' }], missed: [] }),
-    )
+    recognize.mockResolvedValueOnce({ invoices: [{ ...bill, number: '88888888' }], missed: [] })
     await run()
     recognize.mockImplementationOnce(async () => {
       await review(4, '已确认')
-      return Response.json({ invoices: [bill], missed: [] })
+      return { invoices: [bill], missed: [] }
     })
     await run()
     const results = await readJobs()
@@ -743,7 +715,7 @@ it('reprocesses eligible invoices, keeps corrections and never exposes travel da
     expect(results[3].original[0].number).toBe('88888888')
     expect(results[4].original).toEqual(original[4].original)
     expect(await staff.json(retry, {})).toMatchObject({ queued: 1 })
-    recognize.mockResolvedValueOnce(Response.json({ invoices: [], missed: [1] }))
+    recognize.mockResolvedValueOnce({ invoices: [], missed: [1] })
     await run()
     expect((await itemDetails(records[3].id)).jobs[0]).toMatchObject({
       status: '识别失败',
@@ -782,9 +754,11 @@ it('reprocesses eligible invoices, keeps corrections and never exposes travel da
     await guest.send(preview, undefined, 401)
     const before = (await itemDetails(records[0].id)).jobs[0]
     const pages = [{ page: 2, source: 'PDF', rows: ['开票人：测试'] }]
-    recognize.mockResolvedValueOnce(
-      Response.json({ invoices: [{ ...bill, printedId, railBusiness: '售票' }], missed: [], pages }),
-    )
+    recognize.mockResolvedValueOnce({
+      invoices: [{ ...bill, printedId, railBusiness: '售票' }],
+      missed: [],
+      pages,
+    })
     const detail = await staff.send(preview)
     expect(detail.json()).toMatchObject({ invoices: [{ printedId, railBusiness: '售票' }], pages })
     expect(detail.headers['cache-control']).toBe('no-store')
@@ -793,7 +767,6 @@ it('reprocesses eligible invoices, keeps corrections and never exposes travel da
     await staff.send(preview, undefined, 503)
     expect((await itemDetails(records[0].id)).jobs[0]).toEqual(before)
   } finally {
-    recognize.mockRestore()
     db.sqlite.close()
   }
 })
@@ -1743,7 +1716,7 @@ it('retains manual corrections, retries offline recognition and restores the dat
   })
   const db = open(dir)
   try {
-    for (let i = 0; i < 3; i++) await runNext(db, 'http://127.0.0.1:1')
+    for (let i = 0; i < 3; i++) await runNext(db, recognize)
     const job = db.db.select().from(jobs).get()!
     expect(job.status).toBe('识别失败')
     const bill: Invoice = {
@@ -1908,9 +1881,7 @@ it('limits storage deletion to selected current files, preserving receipts, expo
   const stale = (await list()).files[0]
   expect(stale).toMatchObject({ kind: '临时附件', contest, bytes: pdf.length })
   const proof = await guest.upload(batch, '凭证', entry, Buffer.from('%PDF-payment'))
-  const mock = vi
-    .spyOn(globalThis, 'fetch')
-    .mockResolvedValueOnce(Response.json({ invoices: [ticket], missed: [] }))
+  recognize.mockResolvedValueOnce({ invoices: [ticket], missed: [] })
   const r = await guest.submitExpense({
     registration,
     submitter: a,
@@ -1920,7 +1891,6 @@ it('limits storage deletion to selected current files, preserving receipts, expo
     cents: 25550,
     files: [invoice, proof],
   })
-  mock.mockRestore()
   await staff.send(`${admin}/items/${r.id}/review`, { version: 1, status: '已确认', approved: 25550 })
   const doc = await staff.file(`${base}/documents?batch=${randomId()}`, '邀请函.pdf')
   const temp = await guest.upload(randomId(), '证书')

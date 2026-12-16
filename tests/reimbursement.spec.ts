@@ -259,11 +259,9 @@ test('管理员建赛、编队、开放入口，队员手机交件，跨设备�
 }, testInfo) => {
   const dir = mkdtempSync(join(tmpdir(), 'acm-browser-'))
   const password = randomUUID()
-  const previousOcr = process.env.OCR_URL
-  process.env.OCR_URL = 'http://127.0.0.1:1'
-  const app = await build(dir, password)
-  if (previousOcr === undefined) delete process.env.OCR_URL
-  else process.env.OCR_URL = previousOcr
+  const app = await build(dir, password, false, async () => {
+    throw new TypeError('识别暂不可用')
+  })
   const url = await app.listen({ host: '127.0.0.1', port: 0 })
   const mobile = await browser.newPage({
     viewport: { width: 390, height: 844 },

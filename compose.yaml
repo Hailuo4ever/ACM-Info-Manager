@@ -5,12 +5,8 @@ services:
     environment:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       SECURE_COOKIE: '1'
-      OCR_URL: http://recognition:8100
     volumes:
       - ./data:/srv/club/data
-  recognition:
-    build: ./services/invoice-recognition
-    restart: unless-stopped
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped

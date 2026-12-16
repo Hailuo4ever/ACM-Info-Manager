@@ -1,5 +1,5 @@
 import { eq, and, inArray, isNull, sql } from 'drizzle-orm'
-import { readFile } from 'node:fs/promises'
+import type { Recognize } from '@club/recognition'
 import { isDeepStrictEqual } from 'node:util'
 import {
   compareAmounts,
@@ -12,7 +12,7 @@ import {
   type Invoice,
   type MaterialCheck,
 } from '@club/shared'
-import { filePath, invoiceReading, type Upload } from './attachments.ts'
+import { invoiceReading, type Upload } from './attachments.ts'
 import { jobs, files, items, type UploadReading } from './schema.ts'
 import { competition } from './contests.ts'
 import { param, path, check, required, type Store, type App } from './core.ts'
@@ -272,7 +272,7 @@ export function inspect(s: Store, records: Item[]): Job[] {
 
 type Task = typeof jobs.$inferSelect
 
-// A batch job can spend time in the queue and in the external Python worker.
+// A batch job can spend time in the queue and in the recognition worker.
 // If its owner has finished review in either interval, restore its prior status.
 function cancelIfLocked(s: Store, job: Task) {
   if (!job.retry) return false
@@ -287,22 +287,10 @@ function cancelIfLocked(s: Store, job: Task) {
   return true
 }
 
-async function readDocument(s: Store, file: string, url: string, preview = false) {
-  const res = await fetch(`${url}/recognize${preview ? '?preview=true' : ''}`, {
-    method: 'POST',
-    body: await readFile(filePath(s, file)),
-    signal: AbortSignal.timeout(120000),
-  })
-  if (!res.ok) throw Error('解析失败，请人工核对')
-  return res.json()
-}
-
-const recognitionUrl = () => process.env.OCR_URL || 'http://127.0.0.1:8100'
-
-async function readUpload(s: Store, file: Upload, url: string): Promise<UploadReading> {
+async function readUpload(file: Upload, read: Recognize): Promise<UploadReading> {
   try {
     const image = file.mime.startsWith('image/')
-    const raw = await readDocument(s, file.id, url, image)
+    const raw = await read({ fileId: file.id, mode: image ? 'payment' : 'invoice', priority: 'upload' })
     // Only the sanitized invoice fields and the payment summary belong in storage.
     const result = invoiceResult.parse(raw)
     const payment =
@@ -311,16 +299,16 @@ async function readUpload(s: Store, file: Upload, url: string): Promise<UploadRe
         : null
     return { ...result, payment }
   } catch (error) {
-    return { error: error instanceof TypeError ? '识别服务暂不可用' : '未能读取文件，请核对原件' }
+    return { error: error instanceof TypeError ? '识别暂不可用' : '未能读取文件，请核对原件' }
   }
 }
 
-export function uploadScanner(app: App, s: Store) {
+export function uploadScanner(app: App, s: Store, read: Recognize) {
   const active = s.readingUploads
-  const url = recognitionUrl()
-  // The OCR service reads one document at a time. Keep queued file contents on disk.
-  let pending = Promise.resolve()
-  app.addHook('onClose', async () => pending)
+  const pending = new Set<Promise<void>>()
+  app.addHook('onClose', async () => {
+    await Promise.allSettled(pending)
+  })
   return function scan(list: Upload[], retry = false) {
     for (const file of list) {
       if (!needsReading(file) || active.has(file.id)) continue
@@ -331,18 +319,21 @@ export function uploadScanner(app: App, s: Store) {
         file.recognition = null
       }
       active.add(file.id)
-      pending = pending
-        .then(async () => {
-          const recognition = await readUpload(s, file, url)
+      const task = readUpload(file, read)
+        .then((recognition) => {
           s.db.update(files).set({ recognition }).where(staged).run()
         })
         .catch((error) => console.error(error.message))
-        .finally(() => active.delete(file.id))
+        .finally(() => {
+          active.delete(file.id)
+          pending.delete(task)
+        })
+      pending.add(task)
     }
   }
 }
 
-export async function runNext(s: Store, url: string) {
+export async function runNext(s: Store, read: Recognize) {
   const { db } = s
   const job = db
     .select()
@@ -361,7 +352,9 @@ export async function runNext(s: Store, url: string) {
   )
     return
   try {
-    const result = invoiceResult.parse(await readDocument(s, job.file, url))
+    const result = invoiceResult.parse(
+      await read({ fileId: job.file, mode: 'invoice', priority: 'background' }),
+    )
     const { invoices, missed } = result
     if (cancelIfLocked(s, job)) return
     if (
@@ -385,22 +378,34 @@ export async function runNext(s: Store, url: string) {
         status: tries < 3 ? '排队' : '识别失败',
         retry: tries < 3 ? job.retry : null,
         error:
-          (error instanceof TypeError ? '识别服务暂不可用' : '请人工核对或重试') +
+          (error instanceof TypeError ? '识别暂不可用' : '请人工核对或重试') +
           (job.original.length ? '，已保留原结果' : ''),
       })
       .where(eq(jobs.id, job.id))
       .run()
   }
 }
-export function recognitionRoutes(app: App, s: Store, enabled: boolean) {
+export function recognitionRoutes(app: App, s: Store, enabled: boolean, read: Recognize) {
   const { db } = s
-  const url = recognitionUrl()
+  // Concurrent previews of the same attachment share a single read. Mark it busy until it finishes.
+  const previews = new Map<string, Promise<unknown>>()
+  function preview(fileId: string, mode: 'preview' | 'payment') {
+    const pending = previews.get(fileId)
+    if (pending) return pending
+    s.readingUploads.add(fileId)
+    const request = read({ fileId, mode, priority: 'interactive' }).finally(() => {
+      previews.delete(fileId)
+      s.readingUploads.delete(fileId)
+    })
+    previews.set(fileId, request)
+    return request
+  }
   if (enabled) {
     db.update(jobs).set({ status: '排队' }).where(eq(jobs.status, '识别中')).run()
     let pending: Promise<void> | undefined
     const timer = setInterval(() => {
       if (!pending)
-        pending = runNext(s, url)
+        pending = runNext(s, read)
           .catch((e) => console.error(e.message))
           .finally(() => {
             pending = undefined
@@ -424,7 +429,7 @@ export function recognitionRoutes(app: App, s: Store, enabled: boolean) {
     check(job.kind !== '已清理', '原件已清理', 410)
     res.header('Cache-Control', 'no-store')
     try {
-      return invoicePreview.parse(await readDocument(s, job.file, url, true))
+      return invoicePreview.parse(await preview(job.file, 'preview'))
     } catch {
       return res.code(503).send({ message: '暂时无法读取原件中的补充信息' })
     }
@@ -441,7 +446,7 @@ export function recognitionRoutes(app: App, s: Store, enabled: boolean) {
     if (file.recognition && 'payment' in file.recognition && file.recognition.payment)
       return { payment: file.recognition.payment }
     try {
-      const { invoices, pages } = invoicePreview.parse(await readDocument(s, file.id, url, true))
+      const { invoices, pages } = invoicePreview.parse(await preview(file.id, 'payment'))
       return { payment: invoices.length ? null : paymentDetails(pages.flatMap((page) => page.rows)) }
     } catch {
       return res.code(503).send({ message: '暂时无法识别支付截图' })

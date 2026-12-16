@@ -13,7 +13,8 @@
     "start": "node --env-file-if-exists=.env --import tsx apps/server/src/start.ts",
     "build": "tsc --noEmit && vite build apps/web",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --dir apps/server/tests",
+    "test": "vitest run --dir apps/server/tests && vitest run --dir packages/recognition/tests",
+    "evaluate": "node --import tsx packages/recognition/evaluate.ts",
     "e2e": "playwright test",
     "restore": "node --env-file-if-exists=.env --import tsx apps/server/src/restore.ts"
   },

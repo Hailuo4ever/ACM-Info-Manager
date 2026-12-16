@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import cron from 'node-cron'
 import { localTime, z } from '@club/shared'
+import { createRecognizer, type Recognize } from '@club/recognition'
 import { open } from './core.ts'
 import { adminRoutes } from './admin.ts'
 import { auth } from './auth.ts'
@@ -22,7 +23,7 @@ import { fileRoutes, clearTemporary } from './attachments.ts'
 import { receiptRoutes } from './receipts.ts'
 import { backup } from './backup.ts'
 import { storageRoutes } from './storage.ts'
-export async function build(dir: string, initial?: string, jobs = false) {
+export async function build(dir: string, initial?: string, jobs = false, read?: Recognize) {
   const app = Fastify({ bodyLimit: 8 * 1024 * 1024 }),
     s = open(dir)
   app.addHook('onClose', async () => {
@@ -53,8 +54,11 @@ export async function build(dir: string, initial?: string, jobs = false) {
   deletionRoutes(app, s)
   fileRoutes(app, s)
   receiptRoutes(app, s)
-  collectionRoutes(app, s)
-  recognitionRoutes(app, s, jobs)
+  const worker = createRecognizer(resolve(dir, 'uploads'))
+  collectionRoutes(app, s, read ?? worker.recognize)
+  recognitionRoutes(app, s, jobs, read ?? worker.recognize)
+  // Fastify closes in reverse order. Release queued requests before waiting for DB writes.
+  app.addHook('onClose', worker.close)
   exportRoutes(app, s)
   storageRoutes(app, s)
   if (jobs) {
