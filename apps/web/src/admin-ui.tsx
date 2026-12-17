@@ -14,8 +14,27 @@ import {
   type TableColumnsType,
   type ButtonProps,
 } from 'antd'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, type UseQueryOptions } from '@tanstack/react-query'
 import { api, report } from './api'
+import { ViewReady } from './ViewTransition'
+
+export function useAdminData<T>(
+  path: string,
+  interval?: number | ((data: T) => number | false),
+  placeholderData?: UseQueryOptions<T>['placeholderData'],
+) {
+  return useQuery<T>({
+    queryKey: ['admin', path],
+    queryFn: () => api<T>('admin/' + path),
+    placeholderData,
+    // Reopened forms must take their initial version from a fresh response.
+    gcTime: 0,
+    refetchInterval: ({ state }) => {
+      if (!state.data || state.error || !interval) return false
+      return typeof interval === 'function' ? interval(state.data) : interval
+    },
+  })
+}
 
 export function AdminData<T>({
   path,
@@ -26,19 +45,10 @@ export function AdminData<T>({
   interval?: number | ((data: T) => number | false)
   children: (data: T) => ReactNode
 }) {
-  const { data, error, isPending, refetch } = useQuery({
-    queryKey: ['admin', path],
-    queryFn: () => api<T>('admin/' + path),
-    // Reopened forms must take their initial version from a fresh response.
-    gcTime: 0,
-    refetchInterval: ({ state }) => {
-      if (!state.data || state.error || !interval) return false
-      return typeof interval === 'function' ? interval(state.data) : interval
-    },
-  })
+  const { data, error, isPending, refetch } = useAdminData<T>(path, interval)
   if (isPending) return <Spin delay={150} />
   return (
-    <>
+    <ViewReady>
       {error && (
         <Alert
           type="error"
@@ -47,7 +57,7 @@ export function AdminData<T>({
         />
       )}
       {data && children(data)}
-    </>
+    </ViewReady>
   )
 }
 export function Heading({ title, children }: { title: string; children?: ReactNode }) {

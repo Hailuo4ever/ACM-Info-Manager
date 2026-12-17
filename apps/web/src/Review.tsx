@@ -1,7 +1,21 @@
-import { useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useContext, useImperativeHandle, useRef, useState, type Ref } from 'react'
+import { createPortal } from 'react-dom'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
-import { Alert, Button, Card, Checkbox, Drawer, Form, Input, Modal, Select, Space, type InputRef } from 'antd'
+import {
+  Alert,
+  Button,
+  Card,
+  Checkbox,
+  Drawer,
+  Form,
+  Input,
+  Modal,
+  Select,
+  Space,
+  Spin,
+  type InputRef,
+} from 'antd'
 import { EyeOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons'
 import {
   cents,
@@ -22,7 +36,8 @@ import {
   type Material,
 } from '@club/shared'
 import { api, perform, post, batchId } from './api'
-import { AdminData, Editor, Listing } from './admin-ui'
+import { AdminData, Editor, Listing, useAdminData } from './admin-ui'
+import { ExitingView } from './ViewTransition'
 import { DateInput, Field, State, named, options, useLeaveWarning } from './ui'
 import { FileViewer } from './FilePreview'
 import { Submission } from './Collection'
@@ -170,6 +185,78 @@ function Explanation({ note, issues, solo }: { note: string; issues?: string[]; 
   )
 }
 
+type ReviewControls = {
+  c: Contest
+  people: ReviewData['people']
+  registrations: Registration[]
+  rows: ReviewRow[]
+  close: () => void
+  show: (id: string) => void
+}
+
+function resetReviewScroll(panel: HTMLDivElement | null) {
+  panel?.parentElement?.scrollTo(0, 0)
+}
+
+function ReviewDrawer({ row, ...controls }: ReviewControls & { row: ReviewRow }) {
+  const {
+    data: detail,
+    error,
+    isPending,
+    isPlaceholderData,
+    refetch,
+  } = useAdminData<ReviewDetails>(`items/${row.id}`, reviewInterval, keepPreviousData)
+  const item = detail?.item ?? row
+  // Keep the drawer mounted. Its controls belong to the keyed form, so switching
+  // groups resets the draft, attachment selection and actions together.
+  const leave = useRef<() => void>(null)
+  const [extra, setExtra] = useState<HTMLDivElement | null>(null)
+  const [footer, setFooter] = useState<HTMLDivElement | null>(null)
+  return (
+    <Drawer
+      open
+      className="review-drawer"
+      onClose={() => (isPlaceholderData || !leave.current ? controls.close() : leave.current())}
+      width={1180}
+      title={
+        <>
+          #{item.id} · {item.snapshot.team ?? item.snapshot.owner} · {item.category}
+          {isPlaceholderData && <Spin delay={150} size="small" />}
+        </>
+      }
+      loading={isPending}
+      extra={controls.rows.length > 1 && <div ref={setExtra} inert={isPlaceholderData} />}
+      footer={detail && item.status !== '已作废' && <div ref={setFooter} inert={isPlaceholderData} />}
+    >
+      {error && (
+        <Alert
+          type="error"
+          message={error.message}
+          action={<Button onClick={() => refetch()}>重试</Button>}
+        />
+      )}
+      {detail && (
+        <div
+          key={item.id}
+          ref={resetReviewScroll}
+          className="review-panel"
+          inert={isPlaceholderData}
+          aria-busy={isPlaceholderData}
+        >
+          <Check
+            {...controls}
+            {...detail}
+            pending={isPlaceholderData}
+            extra={extra}
+            footer={footer}
+            requestClose={leave}
+          />
+        </div>
+      )}
+    </Drawer>
+  )
+}
+
 function Check({
   c,
   item: v,
@@ -179,16 +266,17 @@ function Check({
   rows,
   close,
   show,
-}: {
-  c: Contest
-  item: Item
-  jobs: ReviewDetails['jobs']
-  people: ReviewData['people']
-  registrations: Registration[]
-  rows: ReviewRow[]
-  close: () => void
-  show: (id: string) => void
-}) {
+  extra,
+  footer,
+  requestClose,
+  pending,
+}: ReviewControls &
+  ReviewDetails & {
+    extra: HTMLDivElement | null
+    footer: HTMLDivElement | null
+    requestClose: Ref<() => void>
+    pending: boolean
+  }) {
   const [fileIndex, setFileIndex] = useState(() =>
       Math.max(
         0,
@@ -227,7 +315,7 @@ function Check({
     info.date !== previous.date ||
     info.level !== previous.level ||
     info.note !== previous.note
-  useLeaveWarning(dirty || saving)
+  useLeaveWarning(!pending && (dirty || saving))
   const stale = !saving && initial.version !== v.version
   const writable = !stale && v.status !== '已作废'
   const editable = writable && !saving && v.status !== '已确认'
@@ -257,6 +345,7 @@ function Check({
       onOk: proceed,
     })
   }
+  useImperativeHandle(requestClose, () => () => leave())
   async function review(status: Item['status'], values: object = {}) {
     setSaving(true)
     try {
@@ -288,15 +377,10 @@ function Check({
     void perform(() => review('已确认', { approved }))
   }
   return (
-    <Drawer
-      open
-      className="review-drawer"
-      onClose={() => leave()}
-      width={1180}
-      title={`#${v.id} · ${v.snapshot.team ?? v.snapshot.owner} · ${v.category}`}
-      extra={
+    <>
+      {extra &&
         index >= 0 &&
-        rows.length > 1 && (
+        createPortal(
           <Space className="review-position">
             <Button disabled={saving || index === 0} onClick={() => leave(rows[index - 1])}>
               上一组
@@ -307,11 +391,12 @@ function Check({
             <Button disabled={saving || index === rows.length - 1} onClick={() => leave(rows[index + 1])}>
               下一组
             </Button>
-          </Space>
-        )
-      }
-      footer={
-        writable && (
+          </Space>,
+          extra,
+        )}
+      {footer &&
+        writable &&
+        createPortal(
           <div className="review-actions" inert={saving}>
             <div className="review-tools">
               <Editor
@@ -393,10 +478,9 @@ function Check({
                 </Button>
               </div>
             )}
-          </div>
-        )
-      }
-    >
+          </div>,
+          footer,
+        )}
       {stale && <Alert type="warning" message="这组材料刚刚有更新，请重新打开核对。" />}
       <div className="split preview">
         <section>
@@ -564,7 +648,7 @@ function Check({
           )}
         </section>
       </div>
-    </Drawer>
+    </>
   )
 }
 function reviewInterval({ jobs }: Pick<ReviewData, 'jobs'>) {
@@ -586,7 +670,9 @@ function ReviewTable({
   jobs,
 }: ReviewData & { c: Contest; type: Kind }) {
   const award = type === 'awards'
-  const [params, setParams] = useSearchParams()
+  const [activeParams, setParams] = useSearchParams()
+  const exiting = useContext(ExitingView)
+  const params = exiting ? new URLSearchParams(exiting.search) : activeParams
   const [adding, add] = useState(false),
     [id, show] = useState<string>()
   const registration = registrations.find((t) => t.id === params.get('registration'))?.id
@@ -767,24 +853,19 @@ function ReviewTable({
           </div>
         )}
       />
-      {adding && (
+      {!exiting && adding && (
         <NewItem c={c} type={type} registrations={registrations} people={people} close={() => add(false)} />
       )}
-      {current && (
-        <AdminData<ReviewDetails> path={`items/${current.id}`} interval={reviewInterval}>
-          {(detail) => (
-            <Check
-              key={current.id}
-              {...detail}
-              people={people}
-              registrations={registrations}
-              c={c}
-              rows={rows}
-              close={() => show(undefined)}
-              show={show}
-            />
-          )}
-        </AdminData>
+      {!exiting && current && (
+        <ReviewDrawer
+          row={current}
+          people={people}
+          registrations={registrations}
+          c={c}
+          rows={rows}
+          close={() => show(undefined)}
+          show={show}
+        />
       )}
     </Card>
   )

@@ -1,4 +1,4 @@
-import { Routes, Route, NavLink, Navigate } from 'react-router-dom'
+import { Routes, Route, NavLink, Navigate, useLocation, type Location } from 'react-router-dom'
 import { LogoutOutlined, ReloadOutlined } from '@ant-design/icons'
 import { useIsFetching } from '@tanstack/react-query'
 import type { User } from '@club/shared'
@@ -10,6 +10,7 @@ import { ContestList } from './ContestIndex'
 import { ContestPage } from './Contests'
 import { AwardStatistics } from './AwardStatistics'
 import { Settings } from './Settings'
+import { useViewTransition } from './ViewTransition'
 
 const pages = [
   ['/contests', '比赛管理'],
@@ -21,13 +22,33 @@ const pages = [
 
 export default function Workspace({ user }: { user: User }) {
   const isFetching = useIsFetching()
+  const location = useLocation()
+  const { pathname, search } = location
+  const page = pathname === '/contests/statistics' ? pathname + search : pathname
+  const { previous, layer } = useViewTransition(page)
   async function logout() {
     try {
       await api('auth/logout', {})
-      location.replace('/login')
+      window.location.replace('/login')
     } catch (error) {
       report(error)
     }
+  }
+  function routes(key: string, route: Location) {
+    return layer(
+      key,
+      <Routes location={route}>
+        <Route path="/contests" element={<ContestList />} />
+        <Route path="/contests/statistics" element={<AwardStatistics />} />
+        <Route path="/contests/:id" element={<ContestPage />} />
+        <Route path="/teams" element={<TeamsPage />} />
+        <Route path="/members" element={<DirectoryPage key="members" kind="members" />} />
+        <Route path="/teachers" element={<DirectoryPage key="teachers" kind="teachers" />} />
+        <Route path="/settings" element={<Settings user={user} />} />
+        <Route path="*" element={<Navigate replace to="/contests" />} />
+      </Routes>,
+      'content',
+    )
   }
   return (
     <div className="workspace">
@@ -61,17 +82,9 @@ export default function Workspace({ user }: { user: User }) {
           </button>
         </div>
       </header>
-      <main className="content frame">
-        <Routes>
-          <Route path="/contests" element={<ContestList />} />
-          <Route path="/contests/statistics" element={<AwardStatistics />} />
-          <Route path="/contests/:id" element={<ContestPage />} />
-          <Route path="/teams" element={<TeamsPage />} />
-          <Route path="/members" element={<DirectoryPage key="members" kind="members" />} />
-          <Route path="/teachers" element={<DirectoryPage key="teachers" kind="teachers" />} />
-          <Route path="/settings" element={<Settings user={user} />} />
-          <Route path="*" element={<Navigate replace to="/contests" />} />
-        </Routes>
+      <main className="frame view-switch">
+        {previous && routes(previous.key, previous.location)}
+        {routes(page, location)}
       </main>
     </div>
   )

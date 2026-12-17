@@ -42,6 +42,7 @@ import { Lineup } from './Lineup'
 import { ContestTags } from './ContestTags'
 import { size } from './Storage'
 import { AdminData, Heading } from './admin-ui'
+import { useViewTransition, ViewReady } from './ViewTransition'
 import { DateInput, Field, named, options, State } from './ui'
 import { ReviewList } from './Review'
 import { receiptLink } from './Collection'
@@ -400,7 +401,11 @@ export function ContestPage() {
 }
 function ContestTabs({ contest: c, counts, documents, organizers, canDelete }: ContestDetails) {
   const [params, setParams] = useSearchParams()
-  const tab = params.get('tab') || 'overview'
+  const tabs = ['overview', 'registrations', 'link', ...types, 'export']
+  const requested = params.get('tab') || ''
+  const tab = tabs.includes(requested) ? requested : 'overview'
+  const { previous, layer } = useViewTransition(tab)
+  const backwards = previous && tabs.indexOf(previous.key) > tabs.indexOf(tab)
   const base = `contests/${c.id}`
   return (
     <>
@@ -414,9 +419,8 @@ function ContestTabs({ contest: c, counts, documents, organizers, canDelete }: C
       </Heading>
       <Tabs
         destroyOnHidden
-        className="contest-tabs"
-        key={c.id}
-        activeKey={['registrations', 'link', ...types, 'export'].includes(tab) ? tab : 'overview'}
+        className={backwards ? 'contest-tabs backwards' : 'contest-tabs'}
+        activeKey={tab}
         onChange={(key) => setParams(key === 'overview' ? {} : { tab: key })}
         items={[
           {
@@ -478,7 +482,7 @@ function ContestTabs({ contest: c, counts, documents, organizers, canDelete }: C
           ...types.map((k) => ({
             key: k,
             label: titles[k],
-            children: tab === k && <ReviewList c={c} type={k} />,
+            children: <ReviewList c={c} type={k} />,
           })),
           {
             key: 'export',
@@ -489,7 +493,12 @@ function ContestTabs({ contest: c, counts, documents, organizers, canDelete }: C
               </AdminData>
             ),
           },
-        ]}
+        ].map(({ key, label, children }) => ({
+          key,
+          label,
+          forceRender: key === previous?.key,
+          children: layer(key, key === 'overview' ? <ViewReady>{children}</ViewReady> : children),
+        }))}
       />
     </>
   )
