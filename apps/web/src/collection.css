@@ -128,10 +128,42 @@
 .submission .ant-form-item {
   margin-bottom: 16px;
 }
+.expense-group {
+  border-top: 1px solid var(--copy);
+  scroll-margin-top: 16px;
+}
+.expense-group + .expense-group {
+  margin-top: 24px;
+}
+.expense-heading,
+.expense-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.expense-heading {
+  margin: 14px 0;
+}
+.expense-heading h3 {
+  font: 700 17px/1.4 var(--display);
+  margin: 0;
+}
+.expense-controls {
+  margin-bottom: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.expense-controls .ant-btn {
+  min-height: 42px;
+}
 .materials {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
+}
+.materials.with-itinerary {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .materials section,
 .certificate-picker section {
@@ -146,6 +178,7 @@
 }
 .material-header {
   margin-bottom: 8px;
+  flex-wrap: wrap;
 }
 .material-header span {
   color: var(--muted);
@@ -292,6 +325,17 @@
   font-size: 13px;
   word-break: break-all;
 }
+@media (min-width: 561px) {
+  .materials.with-itinerary .material > div {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 0;
+  }
+  .materials.with-itinerary .file-preview-trigger {
+    flex-basis: 100%;
+    font-size: 13px;
+  }
+}
 @media (max-width: 560px) {
   .public-page {
     width: 93%;
@@ -304,7 +348,8 @@
     width: 21%;
   }
   .identity,
-  .materials {
+  .materials,
+  .materials.with-itinerary {
     grid-template-columns: minmax(0, 1fr);
   }
   .identity {

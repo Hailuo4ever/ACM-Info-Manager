@@ -2,9 +2,9 @@ import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Alert, Button, Input, Modal, Select, Spin, Table, message } from 'antd'
 import { DeleteOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons'
-import type { StorageDeletion, StorageFile, StorageReport } from '@club/shared'
+import { materialLabel, type StorageDeletion, type StorageFile, type StorageReport } from '@club/shared'
 import { api, client, report } from './api'
-import { named, options } from './ui'
+import { named } from './ui'
 
 export function size(bytes: number) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB']
@@ -121,7 +121,10 @@ export function Storage() {
               placeholder="全部类型"
               value={kind}
               allowClear
-              options={options([...new Set(files.map((file) => file.kind))])}
+              options={[...new Set(files.map((file) => file.kind))].map((value) => ({
+                value,
+                label: materialLabel(value),
+              }))}
               onChange={(v) => {
                 setKind(v)
                 setKeys([])
@@ -168,7 +171,9 @@ export function Storage() {
                   <div className="storage-file">
                     <strong>{file.name}</strong>
                     <small>
-                      {[file.kind, source(file), file.busy && '识别中'].filter(Boolean).join(' · ')}
+                      {[materialLabel(file.kind), source(file), file.busy && '识别中']
+                        .filter(Boolean)
+                        .join(' · ')}
                     </small>
                     <small className="storage-mobile-date">{file.created.replace('T', ' ')}</small>
                   </div>
@@ -212,7 +217,7 @@ export function Storage() {
           {pending.map((file) => (
             <li key={file.key}>
               {file.name} · {size(file.bytes)}
-              <small>{source(file) || file.kind}</small>
+              <small>{source(file) || materialLabel(file.kind)}</small>
             </li>
           ))}
         </ul>

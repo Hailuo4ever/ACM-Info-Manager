@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm'
+import { expenseCategory } from '@club/shared'
 import {
   check,
   index,
@@ -259,5 +260,9 @@ export const logs = table('audit_logs', {
 export const settings = table('settings', { name: text().primaryKey(), value: str() })
 
 export function unpack({ data, batch, admin, ...row }: typeof items.$inferSelect): Item {
-  return { ...row, ...data }
+  return {
+    ...row,
+    ...data,
+    category: row.type === 'expenses' ? expenseCategory(data.category) : data.category,
+  }
 }

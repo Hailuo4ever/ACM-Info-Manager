@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -14,8 +14,8 @@ async function save(page: Page) {
   await modal.getByRole('button', { name: '保存', exact: true }).click()
   await expect(modal).toBeHidden()
 }
-async function choose(page: Page, label: string, option: string) {
-  const control = page
+async function choose(page: Page, label: string, option: string, scope: Page | Locator = page) {
+  const control = scope
     .locator('.ant-select')
     .filter({ has: page.getByRole('combobox', { name: new RegExp(`^([*] )?${label}$`) }) })
   const multiple = await control.evaluate((el) => el.classList.contains('ant-select-multiple'))
@@ -46,6 +46,8 @@ test('切回登录页保留账号密码，日期和截止时间限制四位年�
     await expect(secret).toHaveValue(password)
     await page.locator('button[type=submit]').click()
     await button(page, '新建比赛').click()
+    await expect(page.getByRole('dialog')).not.toContainText('报销类别')
+    await expect(page.getByRole('dialog')).toContainText('奖项预设')
     await page.getByLabel('比赛名称').fill('校赛')
     const date = page.locator('input[type=date]')
     await date.fill('2024-08-09')
@@ -377,7 +379,7 @@ test('管理员建赛、编队、开放入口，队员手机交件，跨设备�
     await button(mobile, '确认提交').tap()
     await expect(mobile.getByText('申报金额须大于零')).toBeVisible()
     await expect(mobile.getByText('请添加发票')).toBeVisible()
-    await expect(mobile.getByText('请添加凭证')).toBeVisible()
+    await expect(mobile.getByText('请添加付款截图')).toBeVisible()
     await mobile.getByLabel('申报金额（元）').fill('101.25')
     await mobile.getByLabel('上传发票').setInputFiles([example('发票一'), example('发票二')])
     const staged = mobile.getByRole('button', { name: /^发票_[0-9a-z]{10}\.pdf$/ })
@@ -406,9 +408,9 @@ test('管理员建赛、编队、开放入口，队员手机交件，跨设备�
     await expectFits(mobile)
     await modal.locator('.ant-modal-close').tap()
     await expect(mobile.getByLabel('申报金额（元）')).toHaveValue('101.25')
-    await mobile.getByLabel('上传凭证').setInputFiles([example('付款凭证'), example('订单'), image])
-    await expect(mobile.getByRole('button', { name: /^凭证_[a-z0-9]{10}\.pdf$/ })).toHaveCount(2)
-    const stagedImage = /^凭证_[a-z0-9]{10}\.png$/
+    await mobile.getByLabel('上传付款截图').setInputFiles([example('付款凭证'), example('订单'), image])
+    await expect(mobile.getByRole('button', { name: /^付款截图_[a-z0-9]{10}\.pdf$/ })).toHaveCount(2)
+    const stagedImage = /^付款截图_[a-z0-9]{10}\.png$/
     await mobile.getByRole('button', { name: stagedImage }).tap()
     await expect(modal.getByAltText(stagedImage)).toBeVisible()
     await modal.locator('.ant-modal-close').tap()
@@ -425,8 +427,8 @@ test('管理员建赛、编队、开放入口，队员手机交件，跨设备�
     const expenseId = (await (await expenseResponse).json()).id
     expect(expenseId).toMatch(/^(?=.*[a-z])(?=.*[0-9])[a-z0-9]{16}$/)
     const expenseName = `${serial}_编译通过_测试队员_报名费_M${expenseId}_`
-    const supplementName = expenseName + '凭证04.pdf'
-    const appendedName = expenseName + '凭证05.pdf'
+    const supplementName = expenseName + '付款截图04.pdf'
+    const appendedName = expenseName + '付款截图05.pdf'
     const token = (await mobile.locator('.ant-typography').innerText()).match(/\/r\/[0-9a-f]{64}/)![0]
     await button(mobile, '继续提交下一组').click()
     await expect(mobile.getByRole('button', { name: /提交报销材料/ })).toBeVisible()
@@ -457,13 +459,15 @@ test('管理员建赛、编队、开放入口，队员手机交件，跨设备�
     await button(page, '下一份附件').click()
     await expect(page.getByRole('button', { name: /发票02\.pdf$/ })).toHaveAttribute('aria-pressed', 'true')
     await button(page, '上一份附件').click()
-    await page.getByText(expenseName + '凭证03.png', { exact: true }).click()
-    await expect(page.getByAltText(expenseName + '凭证03.png')).toBeVisible()
+    await page.getByText(expenseName + '付款截图03.png', { exact: true }).click()
+    await expect(page.getByAltText(expenseName + '付款截图03.png')).toBeVisible()
     await page.getByText(expenseName + '发票02.pdf', { exact: true }).click()
     await expect(page.getByTitle('PDF 原件')).toBeVisible()
     await expect(page.getByRole('button', { name: /发票02\.pdf$/ })).toHaveAttribute('aria-pressed', 'true')
     expect(page.context().pages()).toHaveLength(1)
-    await expect(page.getByText('发票与凭证文件相同，请核对凭证', { exact: true }).last()).toBeVisible()
+    await expect(
+      page.getByText('发票与付款截图文件相同，请核对付款截图', { exact: true }).last(),
+    ).toBeVisible()
     await page.waitForLoadState('networkidle')
     await page.screenshot({ path: testInfo.outputPath('review.png'), animations: 'disabled' })
     await button(page, '修正识别').click()
@@ -487,11 +491,11 @@ test('管理员建赛、编队、开放入口，队员手机交件，跨设备�
     await expect(other.getByRole('dialog')).toHaveCount(0)
     expect(other.context().pages()).toHaveLength(1)
     await button(other, '追加补件').click()
-    await other.getByLabel('上传凭证').setInputFiles(example('补交车票'))
-    await expect(other.getByText(/^凭证_[a-z0-9]{10}\.pdf$/)).toBeVisible()
+    await other.getByLabel('上传付款截图').setInputFiles(example('补交车票'))
+    await expect(other.getByText(/^付款截图_[a-z0-9]{10}\.pdf$/)).toBeVisible()
     await button(other, '返回').click()
     await button(other, '继续补件').click()
-    await expect(other.getByText(/^凭证_[a-z0-9]{10}\.pdf$/)).toBeVisible()
+    await expect(other.getByText(/^付款截图_[a-z0-9]{10}\.pdf$/)).toBeVisible()
     await other.getByLabel('补充说明（必填）').fill('本次补件与之前的发票为同一份文件。')
     await button(other, '确认提交').click()
     await expect(other.getByText('补件已提交')).toBeVisible()
@@ -500,8 +504,8 @@ test('管理员建赛、编队、开放入口，队员手机交件，跨设备�
     await button(page, '查看核对').click()
     await expect(page.getByText(supplementName, { exact: true })).toBeVisible()
     await button(page, '追加附件').click()
-    await page.getByLabel('上传凭证').setInputFiles(example('管理员添加'))
-    await expect(page.getByText(/^凭证_[0-9a-z]{10}\.pdf$/)).toBeVisible()
+    await page.getByLabel('上传付款截图').setInputFiles(example('管理员添加'))
+    await expect(page.getByText(/^付款截图_[0-9a-z]{10}\.pdf$/)).toBeVisible()
     await button(page, '保存附件').click()
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await button(page, '查看核对').click()
@@ -583,10 +587,10 @@ test('管理员建赛、编队、开放入口，队员手机交件，跨设备�
         await expect(page.getByLabel('申报金额（元）')).toHaveValue('27.50')
         await page.getByLabel('上传发票').setInputFiles(example('代录发票'))
         await expect(page.getByText(/^发票_[0-9a-z]{10}\.pdf$/)).toBeVisible()
-        await page.getByLabel('上传凭证').setInputFiles(example('代录凭证'))
+        await page.getByLabel('上传付款截图').setInputFiles(example('代录凭证'))
       }
       await expect(
-        page.getByText(award ? /^证书_[0-9a-z]{10}\.pdf$/ : /^凭证_[0-9a-z]{10}\.pdf$/),
+        page.getByText(award ? /^证书_[0-9a-z]{10}\.pdf$/ : /^付款截图_[0-9a-z]{10}\.pdf$/),
       ).toBeVisible()
       await button(page, '确认提交').click()
       await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -671,6 +675,74 @@ test('管理员建赛、编队、开放入口，队员手机交件，跨设备�
   }
 })
 
+test('多份报销分别选类别，打车费补齐行程单后共用一张回执', async ({ page }, testInfo) => {
+  const dir = mkdtempSync(join(tmpdir(), 'acm-expenses-'))
+  const password = randomUUID()
+  const app = await build(dir, password, false, async () => ({ invoices: [], missed: [] }))
+  const url = await app.listen({ host: '127.0.0.1', port: 0 })
+  async function post(path: string, data: object) {
+    const response = await page.request.post(url + '/api/' + path, { headers: { 'x-club': '1' }, data })
+    expect(response.ok(), path).toBe(true)
+    return response.json()
+  }
+  try {
+    await post('auth/login', { login: 'admin', password })
+    const { id: member } = await post('admin/members/save', { name: '林一' })
+    const { id } = await post('admin/contests', { name: '高校算法赛', solo: true })
+    await post(`admin/contests/${id}/registrations`, { members: [member] })
+    await post(`admin/contests/${id}/collection`, {
+      slug: 'expenses',
+      expenses: { mode: '开放' },
+      awards: {},
+    })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(url + '/s/expenses')
+    await choose(page, '我的姓名', '林一')
+    await page.getByRole('button', { name: /提交报销材料/ }).click()
+    const groups = page.locator('.expense-group')
+    const first = groups.first()
+    const second = groups.nth(1)
+    await choose(page, '费用类别', '报名费', first)
+    await first.getByLabel('申报金额（元）').fill('150')
+    await expect(first.getByLabel('上传行程单')).toHaveCount(0)
+    await page.getByRole('button', { name: /再添加一份/ }).click()
+    await expect(second).toContainText('选择类别')
+    await choose(page, '费用类别', '打车费', second)
+    await second.getByLabel('申报金额（元）').fill('32.50')
+    await expect(page.locator('.expense-controls')).toContainText('¥182.50')
+    await expectFits(page)
+    await page.screenshot({ path: testInfo.outputPath('two-expenses.png'), fullPage: true })
+    const pdf = await page.pdf()
+    async function upload(group: Locator, kind: string) {
+      const input = group.getByLabel('上传' + kind)
+      await input.setInputFiles({ name: kind + '.pdf', mimeType: 'application/pdf', buffer: pdf })
+      await expect(group.getByRole('button', { name: new RegExp('^' + kind + '_') })).toBeVisible()
+      await expect(input).toBeEnabled()
+    }
+    for (const group of [first, second]) {
+      await upload(group, '发票')
+      await upload(group, '付款截图')
+      await group.getByLabel('补充说明（必填）').fill('测试附件，金额已人工核对')
+    }
+    await button(page, '确认提交').click()
+    await expect(second.getByText('请添加行程单')).toBeVisible()
+    await expect(first.getByRole('alert')).toHaveCount(0)
+    await upload(second, '行程单')
+    await button(page, '确认提交').click()
+    await expect(page.getByText(/已提交 2 份报销材料/)).toBeVisible()
+    await page.getByRole('link', { name: /查看我的提交记录/ }).click()
+    await expect(page.getByText('待核对')).toHaveCount(2)
+    const taxi = page.locator('.ant-card').filter({ hasText: '打车费' })
+    await expect(taxi).toContainText('¥32.50')
+    await expect(taxi).toContainText('行程单01.pdf')
+    await expect(page.locator('.ant-card').filter({ hasText: '报名费' })).toContainText('¥150.00')
+    await expectFits(page)
+  } finally {
+    await app.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('个人赛直接报名、手机提交个人证书，确认删除后回执和文件一起失效', async ({
   page,
   browser,
@@ -724,6 +796,7 @@ test('个人赛直接报名、手机提交个人证书，确认删除后回执�
     await page.locator('.ant-select-dropdown:visible [title="开放"]').click()
     await button(page, '保存入口设置').click()
     await expect(page.getByText('打开收集页')).toHaveAttribute('href', url + '/s/solo-final')
+    await mobile.emulateMedia({ reducedMotion: 'reduce' })
     await mobile.goto(url + '/s/solo-final')
     await choose(mobile, '我的姓名', '林一')
     await expect(mobile.getByLabel('我的队伍')).toHaveCount(0)

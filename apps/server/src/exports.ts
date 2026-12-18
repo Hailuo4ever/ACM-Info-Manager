@@ -5,8 +5,10 @@ import { files } from './schema.ts'
 import {
   types,
   memberIds,
+  materialLabel,
   z,
   total,
+  expenseCategory,
   expenseSummary,
   invoiceFields,
   invoiceLabels,
@@ -81,6 +83,7 @@ export function exportRoutes(app: App, s: Store) {
     const type = z.enum([...types, 'roster']).parse(path(req).type),
       c = competition(s, path(req).id)
     const { registration, category, format } = req.query as Record<string, string>
+    const selectedCategory = type === 'expenses' && category ? expenseCategory(category) : category
     const book = new Excel.Workbook(),
       zip = archiver('zip', { zlib: { level: 2 } })
     const rows =
@@ -89,7 +92,7 @@ export function exportRoutes(app: App, s: Store) {
         : records(s, type, c.id, true).filter(
             (v) =>
               (!registration || String(v.registration) === registration) &&
-              (!category || v.category === category),
+              (!selectedCategory || v.category === selectedCategory),
           )
     const people = directory(s),
       name = (id: string) => people.find((p) => p.id === id)?.name || ''
@@ -163,6 +166,8 @@ export function exportRoutes(app: App, s: Store) {
               i.date,
               i.cents === null ? '待核对' : i.cents / 100,
               ...extra.map((key) => {
+                if (key === 'suggestedCategory' && i.suggestedCategory)
+                  return expenseCategory(i.suggestedCategory)
                 const value = i[key]
                 return typeof value === 'number' ? value / 100 : (value ?? '')
               }),
@@ -228,11 +233,13 @@ export function exportRoutes(app: App, s: Store) {
           : `${v.teacher ? '指导老师' : v.owner ? '个人' : '团队'}证书/${v.id}_${team ? safe(team) + '_' : ''}${safe(owner)}_${safe(v.category)}`
       v.files.forEach((f, i) => {
         if (removed.has(f.id)) {
-          zip.append(`${f.kind}原件已清理　${f.name}`, { name: `${base}/${i + 1}_原件已清理.txt` })
+          zip.append(`${materialLabel(f.kind)}原件已清理　${f.name}`, {
+            name: `${base}/${i + 1}_原件已清理.txt`,
+          })
           return
         }
         zip.file(filePath(s, f.id), {
-          name: `${base}/${type === 'expenses' ? f.kind + '/' : ''}${f.name}`,
+          name: `${base}/${type === 'expenses' ? materialLabel(f.kind) + '/' : ''}${f.name}`,
         })
       })
     }

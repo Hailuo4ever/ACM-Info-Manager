@@ -94,15 +94,14 @@ export const state = (g: Pick<Gate, 'mode' | 'deadline'>) =>
 export const slug = z
   .string()
   .regex(/^[a-z0-9_-]{3,64}$/, '短地址应为 3～64 位小写字母、数字、下划线或短横线')
-export const defaultCategories = [
-  '报名费',
-  '铁路交通费',
-  '飞机票',
-  '住宿费',
-  '市内交通费',
-  '餐费',
-  '其他费用',
-]
+export const defaultCategories = ['报名费', '铁路交通费', '飞机票', '住宿费', '打车费', '餐费', '其他费用']
+export function expenseCategory(category: string) {
+  return category === '市内交通费' ? '打车费' : category
+}
+// Older contests may have enabled only a subset, or added their own categories.
+export function expenseCategories(categories: string[] = []) {
+  return [...new Set([...defaultCategories, ...categories.map(expenseCategory)])]
+}
 export const defaultPrizes = ['金奖', '银奖', '铜奖', '一等奖', '二等奖', '三等奖', '优胜奖', '优秀指导教师']
 export const optionalDate = z.union([z.iso.date(), z.literal('')]).default('')
 export const contest = z
@@ -115,7 +114,7 @@ export const contest = z
     location: text.default(''),
     solo: z.boolean().default(false),
     note: text.default(''),
-    categories: z.array(label).min(1).default(defaultCategories),
+    categories: z.array(label).default([]).transform(expenseCategories),
     prizes: z.array(label).default(defaultPrizes),
     expenses: gate.prefault({}),
     awards: gate.prefault({}),
@@ -196,8 +195,19 @@ export type ContestDeletion = {
   files: number
   bytes: number
 }
-export const attachment = z.object({ id: fileId, name: label, kind: z.enum(['发票', '凭证', '证书']) })
+export const attachment = z.object({
+  id: fileId,
+  name: label,
+  kind: z.enum(['发票', '凭证', '行程单', '证书']),
+})
 export type Material = z.infer<typeof attachment> & { deleted?: boolean }
+export function expenseKinds(category: string): Exclude<Material['kind'], '证书'>[] {
+  return expenseCategory(category) === '打车费' ? ['发票', '凭证', '行程单'] : ['发票', '凭证']
+}
+// Keep the existing payment kind compatible with stored files and OCR checks.
+export function materialLabel(kind: StorageFile['kind']) {
+  return kind === '凭证' ? '付款截图' : kind
+}
 export type Attachment = Pick<Material, 'id' | 'name' | 'deleted'>
 export type StorageFile = {
   key: string

@@ -20,6 +20,8 @@ import { EyeOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons'
 import {
   cents,
   estimate,
+  expenseCategory,
+  materialLabel,
   registrationLabels,
   type ReviewRow,
   type ReviewData,
@@ -157,6 +159,7 @@ function AppendFiles({
       >
         <MaterialPicker
           endpoint={`admin/contests/${contest}`}
+          allowItinerary={!award}
           batch={batch}
           award={award}
           files={files}
@@ -588,7 +591,7 @@ function Check({
                 viewer.current?.scrollIntoView({ block: 'start' })
               }}
             >
-              <span>{f.kind}</span>
+              <span>{materialLabel(f.kind)}</span>
               <span>
                 {f.name}
                 {f.deleted && ' · 原件已清理'}
@@ -628,7 +631,7 @@ function Check({
                   onClick={() => setFileIndex(fileIndex - 1)}
                 />
                 <span aria-live="polite">
-                  {fileIndex + 1} / {v.files.length} · {file.kind} · {file.name}
+                  {fileIndex + 1} / {v.files.length} · {materialLabel(file.kind)} · {file.name}
                 </span>
                 <Button
                   aria-label="下一份附件"
@@ -677,7 +680,8 @@ function ReviewTable({
     [id, show] = useState<string>()
   const registration = registrations.find((t) => t.id === params.get('registration'))?.id
   const status = states.find((s) => s === params.get('status'))
-  const category = params.get('category') || undefined
+  const selectedCategory = params.get('category') || undefined
+  const category = selectedCategory && !award ? expenseCategory(selectedCategory) : selectedCategory
   const abnormal = !award && params.has('issues')
   const [query, search] = useState('')
   const q = query.trim().toLowerCase()

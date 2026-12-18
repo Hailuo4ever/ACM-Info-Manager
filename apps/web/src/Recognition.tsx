@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Card, Collapse, Form, Space } from 'antd'
 import {
   cents,
+  expenseCategory,
   yuan,
   invoiceFields,
   invoiceLabels,
@@ -239,6 +240,7 @@ const grouped = new Set(groups.flatMap((group) => group.keys))
 groups.push({ title: '发票信息', keys: fields.filter((key) => !grouped.has(key)) })
 
 function fieldValue(bill: PreviewBill, key: DisplayField) {
+  if (key === 'suggestedCategory' && bill.suggestedCategory) return expenseCategory(bill.suggestedCategory)
   return key === 'maskedId' ? (bill.printedId ?? bill.maskedId) : bill[key]
 }
 

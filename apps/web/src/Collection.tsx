@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { queryOptions, useQueries, useQuery } from '@tanstack/react-query'
 import {
   Alert,
   Button,
@@ -22,6 +22,7 @@ import {
   ArrowRightOutlined,
   CheckCircleFilled,
   CalendarOutlined,
+  PlusOutlined,
 } from '@ant-design/icons'
 import {
   state,
@@ -30,13 +31,15 @@ import {
   yuan,
   cents,
   compareAmounts,
+  expenseCategories,
+  expenseCategory,
+  materialLabel,
   registrationLabels,
   type Entry,
   type NamedPerson,
   type PublicRegistration,
   type History,
   type Kind,
-  type Material,
   type MaterialCheck,
   type PublicItem,
 } from '@club/shared'
@@ -46,11 +49,11 @@ import { FilePreview } from './FilePreview'
 import { MaterialPicker, materialKinds } from './MaterialPicker'
 import { Brand, ThemeButton } from './appearance'
 import { wholeTeam, ownerFields, ownerOptions } from './ownership'
-import { entryDraft, readDraft, storeDraft, supplementDraft, type SubmissionDraft } from './submissionDraft'
+import { entryDraft, readDraft, storeDraft, supplementDraft, type SubmissionGroup } from './submissionDraft'
 import './collection.css'
 
 export const receiptLink = (token: string) => `${location.origin}/r/${token}`
-type Submitted = { id: string; receipt: string; token?: string }
+type Submitted = { id: string; ids?: string[]; receipt: string; token?: string }
 async function validateAmount(_: unknown, value = '') {
   if (!value.trim()) throw Error('请输入申报金额')
   if (!cents(value)) throw Error('申报金额须大于零')
@@ -95,86 +98,132 @@ export function Submission({
   const personal = registration?.kind === 'individual' ? registration.member : undefined
   const defaultOwner = personal ?? (award ? wholeTeam : (submitter ?? wholeTeam))
   const chooseOwner = !personal || (award && !!admin?.teachers.length)
+  const [form] = Form.useForm()
   const [draft] = useState(() => (key ? readDraft(key) : undefined))
-  const [batch] = useState(() => draft?.batch ?? batchId()),
-    [started] = useState(() => draft?.started ?? Date.now()),
-    [files, change] = useState<Material[]>(draft?.files ?? []),
-    [fields, setFields] = useState<SubmissionDraft['values']>(() => {
-      const initial: SubmissionDraft['values'] = { owner: defaultOwner, ...draft?.values }
-      if (personal) initial.owner = personal
+  const [started] = useState(() => draft?.started ?? Date.now())
+  const categories = expenseCategories(entry.categories)
+  const canAdd = !award && !supplement
+  const requestedItinerary = supplement?.item.reason.includes('行程单')
+  function newGroup(): SubmissionGroup {
+    return { batch: batchId(), files: [], values: { owner: defaultOwner } }
+  }
+  const [groups, setGroups] = useState<SubmissionGroup[]>(() =>
+    (draft?.groups ?? [newGroup()]).map((group) => {
+      const values: SubmissionGroup['values'] = { owner: defaultOwner, ...group.values }
+      if (personal) values.owner = personal
       if (
-        initial.owner &&
-        initial.owner !== wholeTeam &&
+        values.owner &&
+        values.owner !== wholeTeam &&
         registration?.kind === 'team' &&
-        !registration.people.some((p) => p.id === initial.owner)
+        !registration.people.some((p) => p.id === values.owner)
       )
-        initial.owner = undefined
-      const choices = award ? [...entry.prizes, '__other'] : entry.categories
-      if (initial.category && !choices.includes(initial.category)) initial.category = undefined
-      return initial
+        values.owner = undefined
+      if (!award && values.category) values.category = expenseCategory(values.category)
+      const choices = award ? [...entry.prizes, '__other'] : categories
+      if (values.category && !choices.includes(values.category)) values.category = undefined
+      return { ...group, values }
     }),
-    [stored, setStored] = useState(!!draft),
+  )
+  const [stored, setStored] = useState(!!draft),
     [uploading, upload] = useState(false),
-    [errors, failed] = useState(false),
-    [saving, save] = useState(false)
+    [failed, setFailed] = useState<string[]>([]),
+    [saving, save] = useState(false),
+    [attempted, setAttempted] = useState<string[]>([]),
+    [retrying, setRetrying] = useState<string>()
+  const root = useRef<HTMLDivElement>(null)
+  const busy = uploading || saving
+  const errors = failed.length > 0
   const endpoint = supplement
     ? `public/receipts/${supplement.receipt}`
     : admin
       ? `admin/contests/${admin.contest}`
       : `public/s/${entry.slug}`
-  const checkEnabled = !award && !admin && files.length > 0
-  const context = supplement
-    ? { item: supplement.item.id, version: supplement.item.version }
-    : {
-        registration: registration.id,
-        submitter,
-        owner: personal ?? (fields.owner === wholeTeam ? null : (fields.owner ?? null)),
-        category: fields.category,
-      }
-  const checkInput = { batch, files, ...context }
-  const [retrying, setRetrying] = useState(false)
-  const recognition = useQuery({
-    queryKey: ['upload-check', endpoint, checkInput],
-    enabled: checkEnabled && !saving,
-    queryFn: () => api<MaterialCheck[]>(endpoint + '/check', checkInput),
-    staleTime: Infinity,
-    refetchInterval: (query) =>
-      !query.state.error && query.state.data?.some((file) => file.pending) ? 1000 : false,
-    gcTime: 0,
+  // A stable batch identifies the form fields, staged uploads and recognition results
+  // even when an earlier expense is removed.
+  const items = groups.map(({ batch, files, values }) => {
+    const category = supplement?.item.category ?? values.category
+    const kinds = materialKinds(award, category, requestedItinerary)
+    const missing = supplement ? [] : kinds.filter((kind) => !files.some((f) => f.kind === kind))
+    // Keep a taxi itinerary in the draft if the user switches categories and comes back.
+    const activeFiles = files.filter((file) => kinds.includes(file.kind))
+    const context = supplement
+      ? { item: supplement.item.id, version: supplement.item.version }
+      : {
+          registration: registration.id,
+          submitter,
+          owner: personal ?? (values.owner === wholeTeam ? null : (values.owner ?? null)),
+          category,
+        }
+    const checkInput = { batch, files: activeFiles.filter((f) => f.kind !== '行程单'), ...context }
+    return {
+      batch,
+      category,
+      files,
+      values,
+      activeFiles,
+      missing,
+      checkInput,
+      emptySupplement: !!supplement && !activeFiles.length && !values.note?.trim(),
+      checkEnabled: !award && !admin && !!checkInput.files.length,
+    }
   })
-  const checks = recognition.data ?? []
-  const checking = checkEnabled && (retrying || !recognition.data || checks.some((file) => file.pending))
-  const { totals, issues } = compareAmounts(checks, supplement?.item.cents ?? enteredAmount(fields.amount))
-  const flagged = issues.length > 0 || checks.some((file) => file.issues.length)
-  const needsNote = flagged || (checks.length > 0 && !!fields.reported)
-  const checkBlocked = checking || !!recognition.error || recognition.isPaused
-  async function retryRecognition() {
-    setRetrying(true)
+  const recognition = useQueries({
+    queries: items.map(({ checkEnabled, checkInput }) =>
+      queryOptions({
+        queryKey: ['upload-check', endpoint, checkInput],
+        enabled: checkEnabled && !saving,
+        queryFn: () => api<MaterialCheck[]>(endpoint + '/check', checkInput),
+        staleTime: Infinity,
+        refetchInterval: (query) =>
+          !query.state.error && query.state.data?.some((file) => file.pending) ? 1000 : false,
+        gcTime: 0,
+      }),
+    ),
+  })
+  function checking(index: number) {
+    const { data } = recognition[index]
+    return retrying === items[index].batch || !data || data.some((file) => file.pending)
+  }
+  const checkBlocked = items.some(
+    ({ checkEnabled }, index) =>
+      checkEnabled && (checking(index) || !!recognition[index].error || recognition[index].isPaused),
+  )
+  async function retryRecognition(index: number) {
+    const { batch, checkInput } = items[index]
+    setRetrying(batch)
     try {
       await api(endpoint + '/check', { ...checkInput, retry: true })
-      await recognition.refetch()
+      await recognition[index].refetch()
     } catch (error) {
       report(error)
     } finally {
-      setRetrying(false)
+      setRetrying(undefined)
     }
   }
-  const busy = uploading || saving
-  const [attempted, setAttempted] = useState(false)
-  const picker = useRef<HTMLDivElement>(null)
-  const missing = supplement ? [] : materialKinds(award).filter((kind) => !files.some((f) => f.kind === kind))
-  const emptySupplement = supplement && !files.length && !fields.note?.trim()
-  const dirty = !!(
-    files.length ||
-    fields.amount ||
-    fields.awardDate ||
-    fields.note ||
-    fields.category ||
-    (fields.owner != null && fields.owner !== defaultOwner)
-  )
+  const dirty =
+    groups.length > 1 ||
+    groups.some(
+      ({ files, values }) =>
+        files.length ||
+        values.amount ||
+        values.awardDate ||
+        values.note ||
+        values.category ||
+        (values.owner != null && values.owner !== defaultOwner),
+    )
   useEffect(() => {
-    if (key) setStored(storeDraft(key, dirty ? { batch, started, files, values: fields } : undefined))
-  }, [key, dirty, batch, started, files, fields])
+    if (key) setStored(storeDraft(key, dirty ? { started, groups } : undefined))
+  }, [key, dirty, started, groups])
+  function addGroup() {
+    const group = newGroup()
+    form.setFieldValue([group.batch], group.values)
+    setGroups((current) => [...current, group])
+    requestAnimationFrame(() => root.current?.lastElementChild?.scrollIntoView({ block: 'start' }))
+  }
+  function removeGroup(batch: string) {
+    setGroups((current) => current.filter((group) => group.batch !== batch))
+    setFailed((current) => current.filter((id) => id !== batch))
+  }
   const unsaved = errors || (dirty && !stored)
   useLeaveWarning(busy || unsaved)
   function requestCancel() {
@@ -195,42 +244,60 @@ export function Submission({
     if (key) storeDraft(key)
     done(result)
   }
-  async function submit(values: {
-    owner: string
-    amount: string
-    note?: string
-    category: string
-    custom?: string
-    awardDate?: string
-  }) {
+  function markAttempted() {
+    setAttempted(groups.map((group) => group.batch))
+  }
+  async function submit(
+    values: Record<
+      string,
+      {
+        owner: string
+        amount: string
+        note?: string
+        category: string
+        custom?: string
+        awardDate?: string
+      }
+    >,
+  ) {
     if (busy || errors || checkBlocked) return
-    if (missing.length || emptySupplement) {
-      setAttempted(true)
-      picker.current?.scrollIntoView({ block: 'center' })
+    const incomplete = items.findIndex(({ missing, emptySupplement }) => missing.length || emptySupplement)
+    if (incomplete >= 0) {
+      markAttempted()
+      root.current?.children[incomplete].querySelector('.picker')?.scrollIntoView({ block: 'center' })
       return
     }
     save(true)
     try {
-      const base = { files, batch, note: values.note || '', reported: checks.length > 0 && !!fields.reported }
+      const attachments = items.map(({ batch, activeFiles, values }, index) => ({
+        files: activeFiles,
+        batch,
+        note: values.note || '',
+        reported: !!recognition[index].data?.length && !!values.reported,
+      }))
       if (supplement) {
         finish(
           await post<Submitted>(endpoint + '/supplement', {
-            ...base,
+            ...attachments[0],
             item: supplement.item.id,
             version: supplement.item.version,
           }),
         )
         return
       }
-      const input = {
-        ...base,
-        registration: registration.id,
-        submitter,
-        ...ownerFields(chooseOwner ? values.owner : defaultOwner),
-        cents: award ? 0 : cents(values.amount),
-        category: values.category === '__other' ? values.custom : values.category,
-        awardDate: values.awardDate,
-      }
+      const requests = attachments.map((base) => {
+        const fields = values[base.batch]
+        return {
+          ...base,
+          registration: registration.id,
+          submitter,
+          ...ownerFields(chooseOwner ? fields.owner : defaultOwner),
+          cents: award ? 0 : cents(fields.amount),
+          category: fields.category === '__other' ? fields.custom : fields.category,
+          awardDate: fields.awardDate,
+        }
+      })
+      const input = requests.length > 1 ? { groups: requests } : requests[0]
       const send = () => post<Submitted>(`${endpoint}/${type}`, input)
       // Serialize the first receipt cookie across tabs for the same submitter.
       const submitted =
@@ -240,30 +307,217 @@ export function Submission({
       finish(submitted)
     } catch (e) {
       report(e)
-      // A lost response may follow a successful commit. Keep the batch available for an idempotent retry.
-      if (checkEnabled && e instanceof Error && 'status' in e && (e.status === 400 || e.status === 409))
-        void recognition.refetch()
+      // A lost response may follow a successful commit. Keep each batch for an idempotent retry.
+      if (e instanceof Error && 'status' in e && (e.status === 400 || e.status === 409))
+        items.forEach(({ checkEnabled }, index) => {
+          if (checkEnabled) void recognition[index].refetch()
+        })
     } finally {
       save(false)
     }
+  }
+  function renderGroup(item: (typeof items)[number], index: number) {
+    const { batch, category, values, files, activeFiles, checkEnabled, missing, emptySupplement } = item
+    const query = recognition[index]
+    const checks = query.data ?? []
+    const { totals, issues } = compareAmounts(checks, supplement?.item.cents ?? enteredAmount(values.amount))
+    const flagged = issues.length > 0 || checks.some((file) => file.issues.length)
+    const needsNote = flagged || (checks.length > 0 && !!values.reported)
+    const showMissing = attempted.includes(batch)
+    return (
+      <div key={batch} className={canAdd ? 'expense-group' : undefined}>
+        {canAdd && (
+          <div className="expense-heading">
+            <h3>第 {index + 1} 份</h3>
+            {items.length > 1 && (
+              <Popconfirm
+                title={`移除第 ${index + 1} 份报销材料？`}
+                okText="确认移除"
+                cancelText="取消"
+                okButtonProps={{ danger: true }}
+                onConfirm={() => removeGroup(batch)}
+              >
+                <Button type="link" danger size="small" disabled={busy}>
+                  移除本份
+                </Button>
+              </Popconfirm>
+            )}
+          </div>
+        )}
+        {supplement ? (
+          <Alert type="warning" message={supplement.item.reason} showIcon />
+        ) : (
+          <>
+            {chooseOwner && (
+              <Field name={[batch, 'owner']} need label={award ? '获奖对象' : '费用归属'}>
+                <Select options={ownerOptions(registration, award, submitter, admin?.teachers)} />
+              </Field>
+            )}
+            {award ? (
+              <>
+                <Field name={[batch, 'category']} label="获得奖项" need>
+                  <Select
+                    placeholder="选择奖项"
+                    options={[...options(entry.prizes), { value: '__other', label: '其他奖项' }]}
+                  />
+                </Field>
+                <Form.Item noStyle shouldUpdate>
+                  {({ getFieldValue }) =>
+                    getFieldValue([batch, 'category']) === '__other' && (
+                      <Field name={[batch, 'custom']} label="奖项原文" need />
+                    )
+                  }
+                </Form.Item>
+                <Field name={[batch, 'awardDate']} label="获奖时间（选填）">
+                  <DateInput />
+                </Field>
+              </>
+            ) : (
+              <div className="profile-fields">
+                <Field name={[batch, 'category']} label="费用类别" need>
+                  <Select placeholder="选择类别" options={options(categories)} disabled={busy} />
+                </Field>
+                <Form.Item
+                  name={[batch, 'amount']}
+                  label="申报金额（元）"
+                  required
+                  validateTrigger="onBlur"
+                  rules={[{ validator: validateAmount }]}
+                >
+                  <Input inputMode="decimal" prefix="¥" placeholder="本份合计" />
+                </Form.Item>
+              </div>
+            )}
+          </>
+        )}
+        <div className="picker">
+          <MaterialPicker
+            endpoint={endpoint}
+            batch={batch}
+            award={award}
+            category={category}
+            allowItinerary={requestedItinerary}
+            missing={showMissing ? missing : []}
+            checks={checks}
+            files={files}
+            change={(update) =>
+              setGroups((current) =>
+                current.map((group) =>
+                  group.batch === batch
+                    ? { ...group, files: typeof update === 'function' ? update(group.files) : update }
+                    : group,
+                ),
+              )
+            }
+            disabled={busy}
+            onFailure={(hasError) =>
+              setFailed((current) => {
+                if (current.includes(batch) === hasError) return current
+                return hasError ? [...current, batch] : current.filter((id) => id !== batch)
+              })
+            }
+            onBusy={upload}
+          />
+          {showMissing && emptySupplement && (
+            <p role="alert" className="danger">
+              请上传补充文件或填写说明
+            </p>
+          )}
+        </div>
+        <p className="muted file-guide">
+          {supplement ? '请按要求补充附件或填写说明。' : canAdd && '每项至少上传一份。'}
+          支持 PDF、JPG 或 PNG，单个文件上限 20 MB。
+          {activeFiles.length < files.length && '已上传的行程单仅随打车费提交。'}
+        </p>
+        {checkEnabled && (
+          <div className="upload-check" aria-live="polite">
+            {query.error || query.isPaused ? (
+              <div role="alert">
+                {query.error?.message || '网络连接中断，请重新核对材料。'}
+                <Button type="link" onClick={() => query.refetch()}>
+                  重新核对
+                </Button>
+              </div>
+            ) : checking(index) ? (
+              <span role="status">正在识别材料，可继续填写或上传附件。</span>
+            ) : (
+              <>
+                {totals.length > 0 && (
+                  <div className="reading-totals">
+                    {totals.map((total) => (
+                      <span key={total.kind}>
+                        {supplement && '补件后'}
+                        {total.kind === '发票' ? '发票合计' : '截图实付合计'} <b>{yuan(total.cents)}</b>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {issues.map((issue) => (
+                  <div className="danger" key={issue}>
+                    {issue}
+                  </div>
+                ))}
+                {checks.some((file) => file.failed) && (
+                  <Button size="small" disabled={!!retrying || busy} onClick={() => retryRecognition(index)}>
+                    重试识别
+                  </Button>
+                )}
+                {flagged ? (
+                  <span>请核对标记的材料。原件和申报无误时，填写补充说明后提交。</span>
+                ) : (
+                  checks.length > 0 && (
+                    <Form.Item name={[batch, 'reported']} valuePropName="checked" noStyle>
+                      <Checkbox>识别结果有误</Checkbox>
+                    </Form.Item>
+                  )
+                )}
+              </>
+            )}
+          </div>
+        )}
+        <Form.Item
+          key={needsNote ? 'required-note' : 'note'}
+          name={[batch, 'note']}
+          label={needsNote ? '补充说明（必填）' : supplement ? '补充说明' : '备注（选填）'}
+          rules={
+            needsNote
+              ? [{ required: true, whitespace: true, message: '请填写补充说明，说明识别差异和实际情况' }]
+              : []
+          }
+        >
+          <Input.TextArea
+            rows={needsNote ? 3 : 2}
+            maxLength={500}
+            placeholder={needsNote ? '请注明涉及的附件、实际金额和差异原因' : undefined}
+          />
+        </Form.Item>
+      </div>
+    )
   }
   return (
     <Form
       className="submission"
       layout="vertical"
       requiredMark={false}
-      initialValues={fields}
-      onValuesChange={(_, values) => setFields(values)}
+      form={form}
+      initialValues={Object.fromEntries(groups.map((group) => [group.batch, group.values]))}
+      onValuesChange={(changes) =>
+        setGroups((current) =>
+          current.map((group) =>
+            changes[group.batch] ? { ...group, values: { ...group.values, ...changes[group.batch] } } : group,
+          ),
+        )
+      }
       disabled={saving}
       scrollToFirstError={{ focus: true, block: 'center' }}
-      onFinishFailed={() => setAttempted(true)}
+      onFinishFailed={markAttempted}
       onFinish={submit}
     >
       <div className="submission-heading">
         <h2>{supplement ? '追加补件' : titles[type]}</h2>
         {key && dirty && (
           <Popconfirm
-            title="清空本组草稿并返回？"
+            title="清空本次草稿并返回？"
             okText="清空草稿"
             cancelText="继续填写"
             okButtonProps={{ danger: true }}
@@ -278,134 +532,18 @@ export function Submission({
           </Popconfirm>
         )}
       </div>
-      {supplement ? (
-        <Alert type="warning" message={supplement.item.reason} showIcon />
-      ) : (
-        <>
-          {chooseOwner && (
-            <Field name="owner" need label={award ? '获奖对象' : '费用归属'}>
-              <Select options={ownerOptions(registration, award, submitter, admin?.teachers)} />
-            </Field>
-          )}
-          {award ? (
-            <>
-              <Field name="category" label="获得奖项" need>
-                <Select
-                  placeholder="选择奖项"
-                  options={[...options(entry.prizes), { value: '__other', label: '其他奖项' }]}
-                />
-              </Field>
-              <Form.Item noStyle shouldUpdate>
-                {({ getFieldValue }) =>
-                  getFieldValue('category') === '__other' && <Field name="custom" label="奖项原文" need />
-                }
-              </Form.Item>
-              <Field name="awardDate" label="获奖时间（选填）">
-                <DateInput />
-              </Field>
-            </>
-          ) : (
-            <div className="profile-fields">
-              <Field name="category" label="费用类别" need>
-                <Select placeholder="选择类别" options={options(entry.categories)} />
-              </Field>
-              <Form.Item
-                name="amount"
-                label="申报金额（元）"
-                required
-                validateTrigger="onBlur"
-                rules={[{ validator: validateAmount }]}
-              >
-                <Input inputMode="decimal" prefix="¥" placeholder="本组合计" />
-              </Form.Item>
-            </div>
-          )}
-        </>
-      )}
-      <div ref={picker}>
-        <MaterialPicker
-          endpoint={endpoint}
-          batch={batch}
-          award={award}
-          missing={attempted ? missing : []}
-          checks={checks}
-          files={files}
-          change={change}
-          disabled={busy}
-          onFailure={failed}
-          onBusy={upload}
-        />
-        {attempted && emptySupplement && (
-          <p role="alert" className="danger">
-            请上传补充文件或填写说明
-          </p>
-        )}
-      </div>
-      <p className="muted file-guide">
-        {!award && !supplement && '每组至少一张发票和一份凭证。'}PDF、JPG 或 PNG，单份上限 20 MB。
-      </p>
-      {checkEnabled && (
-        <div className="upload-check" aria-live="polite">
-          {recognition.error || recognition.isPaused ? (
-            <div role="alert">
-              {recognition.error?.message || '网络连接中断，请重新核对材料。'}
-              <Button type="link" onClick={() => recognition.refetch()}>
-                重新核对
-              </Button>
-            </div>
-          ) : checking ? (
-            <span role="status">正在识别材料，可继续填写或上传附件。</span>
-          ) : (
-            <>
-              {totals.length > 0 && (
-                <div className="reading-totals">
-                  {totals.map((total) => (
-                    <span key={total.kind}>
-                      {supplement && '补件后'}
-                      {total.kind === '发票' ? '发票合计' : '截图实付合计'} <b>{yuan(total.cents)}</b>
-                    </span>
-                  ))}
-                </div>
-              )}
-              {issues.map((issue) => (
-                <div className="danger" key={issue}>
-                  {issue}
-                </div>
-              ))}
-              {checks.some((file) => file.failed) && (
-                <Button size="small" onClick={retryRecognition}>
-                  重试识别
-                </Button>
-              )}
-              {flagged ? (
-                <span>请核对标记的材料。原件和申报无误时，填写补充说明后提交。</span>
-              ) : (
-                checks.length > 0 && (
-                  <Form.Item name="reported" valuePropName="checked" noStyle>
-                    <Checkbox>识别结果有误</Checkbox>
-                  </Form.Item>
-                )
-              )}
-            </>
-          )}
+      <div ref={root}>{items.map(renderGroup)}</div>
+      {canAdd && (
+        <div className="expense-controls">
+          <Button icon={<PlusOutlined aria-hidden />} disabled={busy} onClick={addGroup}>
+            再添加一份
+          </Button>
+          <span aria-live="polite">
+            共 {items.length} 份，合计{' '}
+            <b>{yuan(items.reduce((sum, { values }) => sum + (enteredAmount(values.amount) || 0), 0))}</b>
+          </span>
         </div>
       )}
-      <Form.Item
-        key={needsNote ? 'required-note' : 'note'}
-        name="note"
-        label={needsNote ? '补充说明（必填）' : supplement ? '补充说明' : '备注（选填）'}
-        rules={
-          needsNote
-            ? [{ required: true, whitespace: true, message: '请填写补充说明，说明识别差异和实际情况' }]
-            : []
-        }
-      >
-        <Input.TextArea
-          rows={needsNote ? 3 : 2}
-          maxLength={500}
-          placeholder={needsNote ? '请注明涉及的附件、实际金额和差异原因' : undefined}
-        />
-      </Form.Item>
       {!supplement && !admin && <p className="muted">提交后仅可查看，修改请联系管理员。</p>}
       {key && dirty && (
         <p className={stored ? 'muted' : 'danger'} role="status">
@@ -496,7 +634,11 @@ function PublicEntry() {
           <div className="success">
             <CheckCircleFilled />
             <h2>提交成功</h2>
-            <p>材料 #{sent.id} 已进入核对队列</p>
+            <p>
+              {sent.ids && sent.ids.length > 1
+                ? `已提交 ${sent.ids.length} 份报销材料，等待核对。`
+                : `材料 #${sent.id} 已进入核对队列`}
+            </p>
           </div>
           {sent.token && (
             <>
@@ -666,7 +808,7 @@ function Receipt() {
             <p>{v.note}</p>
             {v.files.map((f) => (
               <div className="row" key={f.id}>
-                {f.kind} <FilePreview file={f} />
+                {materialLabel(f.kind)} <FilePreview file={f} />
               </div>
             ))}
             {v.additions.map((a, i) => (

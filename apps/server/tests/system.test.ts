@@ -355,7 +355,7 @@ it('renames reclassified and appended materials, including receipt, download, hi
   const batch = randomId()
   const first = await guest.file(`${entry}/uploads?batch=${batch}&kind=凭证`, '个人原名.PDF')
   const second = await guest.file(`${entry}/uploads?batch=${batch}&kind=凭证`, '个人原名.PDF')
-  expect(first.name).toMatch(/^凭证_[a-z0-9]{10}\.pdf$/)
+  expect(first.name).toMatch(/^付款截图_[a-z0-9]{10}\.pdf$/)
   expect(second.name).not.toBe(first.name)
   const submitted = await guest.submitExpense({
     batch,
@@ -384,7 +384,7 @@ it('renames reclassified and appended materials, including receipt, download, hi
     reason: '实际由乙住宿',
   })
   const detail = await itemDetails(id)
-  const names = ['发票01', '凭证01', '凭证02'].map(
+  const names = ['发票01', '付款截图01', '付款截图02'].map(
     (label) => `${contest}_测试队_乙_住宿费_M${id}_${label}.pdf`,
   )
   expect(detail.item.files.map((file) => file.name)).toEqual(names)
@@ -402,9 +402,9 @@ it('renames reclassified and appended materials, including receipt, download, hi
   for (const name of names) expect(entries).toContain(name)
   const storage = await staff.json<StorageReport>(admin + '/storage')
   expect(storage.files.map((file) => file.name).sort()).toEqual(names.sort())
-  const proof = storage.files.find((file) => file.name.endsWith('凭证01.pdf'))!
+  const proof = storage.files.find((file) => file.name.endsWith('付款截图01.pdf'))!
   await staff.send(admin + '/storage/delete', { keys: [proof.key] })
-  expect((await itemDetails(id)).jobs[0].issues).toContain('发票与凭证文件相同，请核对凭证')
+  expect((await itemDetails(id)).jobs[0].issues).toContain('发票与付款截图文件相同，请核对付款截图')
 })
 
 it('requires a supplement note for a changed total and allows cleanup after collection closes', async () => {
@@ -771,6 +771,176 @@ it('reprocesses eligible invoices, keeps corrections and never exposes travel da
   }
 })
 
+it('submits independent expenses atomically on one private receipt and skips itinerary OCR', async () => {
+  const { a, b, registration, base } = await fixture()
+  await staff.send(base + '/progress', { registration, waived: [a, b], progress: '收集中' })
+  const guest = browser()
+  const path = entry + '/expenses'
+  const railBatch = randomId()
+  const taxiBatch = randomId()
+  const rail = {
+    batch: railBatch,
+    registration,
+    submitter: a,
+    owner: a,
+    cents: 25550,
+    category: '铁路交通费',
+    files: [
+      await guest.upload(railBatch, '发票'),
+      await guest.upload(railBatch, '凭证', entry, Buffer.from('%PDF-rail-payment')),
+    ],
+  }
+  const taxi = {
+    batch: taxiBatch,
+    registration,
+    submitter: a,
+    owner: b,
+    cents: 1880,
+    category: '打车费',
+    files: [
+      await guest.upload(taxiBatch, '发票', entry, Buffer.from('%PDF-taxi')),
+      await guest.upload(taxiBatch, '凭证', entry, Buffer.from('%PDF-taxi-payment')),
+    ],
+  }
+  recognize.mockResolvedValueOnce({ invoices: [ticket], missed: [] })
+  await guest.readings(rail)
+  const missing = await guest.send(path, { groups: [rail, taxi] }, 400)
+  expect(missing.body).toMatch(/第 2 份材料.*行程单/)
+  expect(missing.cookies).toHaveLength(0)
+  await guest.send(path, { ...taxi, category: '市内交通费' }, 400)
+  const trip = await guest.file(`${entry}/uploads?batch=${taxiBatch}&kind=行程单`, '行程单.pdf')
+  taxi.files.push({ ...trip, kind: '行程单' })
+  recognize.mockResolvedValueOnce({
+    invoices: [{ ...ticket, number: '12345', passenger: '乙', cents: 1880, suggestedCategory: '市内交通费' }],
+    missed: [],
+  })
+  expect(await guest.readings(taxi)).toMatchObject([{ kind: '发票', issues: [], cents: 1880 }])
+  await guest.send(path, { groups: [rail, rail] }, 409)
+  await guest.send(path, { groups: [rail, { ...taxi, submitter: b }] }, 400)
+  await guest.send(path, { groups: [rail, { ...taxi, category: '餐费' }] }, 400)
+  await guest.send(path, { groups: [rail, { ...taxi, cents: 999 }] }, 400)
+  const repeated = randomId()
+  const duplicate = {
+    ...rail,
+    batch: repeated,
+    files: [
+      await guest.upload(repeated, '发票'),
+      await guest.upload(repeated, '凭证', entry, Buffer.from('%PDF-second-payment')),
+    ],
+  }
+  recognize.mockResolvedValueOnce({ invoices: [ticket], missed: [] })
+  expect(await guest.readings(duplicate)).toMatchObject([{ issues: [] }])
+  const conflict = await guest.send(path, { groups: [rail, duplicate] }, 400)
+  expect(conflict.body).toMatch(/第 2 份材料.*疑似重票.*补充说明/)
+  expect(await staff.json(base + '/receipts')).toHaveLength(0)
+  expect(await lineup(base)).toMatchObject({ registrations: [{ waived: [a, b] }], items: [] })
+
+  const body = { groups: [rail, taxi] }
+  const first = await guest.json<Receipt & { ids: string[] }>(path, body)
+  expect(first.ids).toHaveLength(2)
+  expect(first.id).toBe(first.ids[0])
+  expect(await guest.json(path, body)).toMatchObject({ ids: first.ids, receipt: first.receipt })
+  await browser().send(path, body, 403)
+  await guest.send(path, { groups: [rail, { ...taxi, batch: randomId() }] }, 409)
+  expect((await lineup(base)).registrations[0].waived).toEqual([])
+  expect(await staff.json(base + '/receipts')).toHaveLength(1)
+  const history = `${publicPath}/receipts/${first.receipt}`
+  expect((await guest.json<History>(history)).items).toMatchObject([
+    { id: first.ids[1], owner: '乙', cents: 1880, category: '打车费' },
+    { id: first.ids[0], owner: '甲', cents: 25550, category: '铁路交通费' },
+  ])
+  const detail = await itemDetails(first.ids[1])
+  expect(detail.jobs).toHaveLength(1)
+  expect(detail.item.files[2]).toMatchObject({ id: trip.id, name: expect.stringContaining('行程单01.pdf') })
+  await staff.send(`${admin}/items/${detail.item.id}/review`, {
+    version: 1,
+    status: '需补件',
+    reason: '补行程',
+  })
+  const batch = randomId()
+  const supplement = {
+    batch,
+    item: detail.item.id,
+    version: 2,
+    files: [await guest.upload(batch, '行程单', history, Buffer.from('%PDF-taxi'))],
+  }
+  expect(await guest.readings(supplement, history)).toEqual([])
+  await guest.send(history + '/supplement', supplement)
+  expect(recognize).toHaveBeenCalledTimes(3)
+  await staff.send(`${admin}/items/${detail.item.id}/review`, { version: 3, status: '已确认' })
+  const zip = new AdmZip((await staff.send(base + '/exports/expenses?category=市内交通费')).rawPayload)
+  const names = zip.getEntries().map((file) => file.entryName)
+  expect(names.some((name) => name.includes('/行程单/') && name.endsWith('行程单02.pdf'))).toBe(true)
+  expect(names.some((name) => name.includes('/付款截图/') && name.endsWith('付款截图01.pdf'))).toBe(true)
+  const book = new Excel.Workbook()
+  await book.xlsx.load(Uint8Array.from(zip.readFile('报销汇总.xlsx')!).buffer)
+  const rows = book.getWorksheet('发票明细')!.getSheetValues()
+  expect(rows[2]).toContain('打车费')
+  expect(rows[2]).not.toContain('市内交通费')
+})
+
+it('expands legacy expense presets without invalidating existing receipts or custom categories', async () => {
+  const { a, registration, base, contest } = await fixture()
+  const guest = browser()
+  const batch = randomId()
+  const claim = await guest.submitExpense({
+    batch,
+    registration,
+    owner: a,
+    submitter: a,
+    category: '报名费',
+    cents: 2800,
+    files: [await guest.upload(batch, '发票'), await guest.upload(batch, '凭证')],
+    note: '测试旧版提交记录',
+  })
+  const store = open(dir)
+  try {
+    store.sqlite
+      .prepare("UPDATE contests SET data = json_set(data, '$.categories', json(?)) WHERE id = ?")
+      .run(JSON.stringify(['市内交通费', '自定义交通']), contest)
+    store.sqlite
+      .prepare("UPDATE submissions SET data = json_set(data, '$.category', '市内交通费') WHERE id = ?")
+      .run(claim.id)
+  } finally {
+    store.sqlite.close()
+  }
+  const categories = ['报名费', '铁路交通费', '飞机票', '住宿费', '打车费', '餐费', '其他费用', '自定义交通']
+  expect((await guest.json<Entry>(entry)).categories).toEqual(categories)
+  expect((await staff.json<ContestDetails>(base)).contest.categories).toEqual(categories)
+  expect((await itemDetails(claim.id)).item.category).toBe('打车费')
+  const path = `${publicPath}/receipts/${claim.receipt}`
+  expect((await guest.json<History>(path)).items[0].category).toBe('打车费')
+  await staff.send(`${admin}/items/${claim.id}/review`, { version: 1, category: '打车费', status: '已确认' })
+  const confirmed = (await guest.json<History>(path)).items[0]
+  expect(confirmed.files).toHaveLength(2)
+  expect(confirmed.approved).toBe(2800)
+})
+
+it('requires a payment screenshot and a separate taxi itinerary for admin entry and reclassification', async () => {
+  const { a, registration, base } = await fixture()
+  const batch = randomId()
+  const input = {
+    batch,
+    registration,
+    owner: a,
+    submitter: null,
+    category: '打车费',
+    cents: 1000,
+    files: [await staff.upload(batch, '发票', base)],
+  }
+  const expense = base + '/expenses'
+  const trip = await staff.upload(batch, '行程单', base)
+  const missing = await staff.send(expense, { ...input, files: [...input.files, trip] }, 400)
+  expect(missing.body).toContain('付款截图')
+  input.files.push(await staff.upload(batch, '凭证', base))
+  await staff.send(expense, input, 400)
+  const { id } = await staff.json(expense, { ...input, category: '其他费用' })
+  const correction = { version: 1, category: '打车费', reason: '纠正类别', status: '已确认' }
+  await staff.send(`${admin}/items/${id}/review`, correction, 400)
+  await staff.send(`${admin}/items/${id}/review`, { ...correction, batch, files: [trip] })
+  expect((await itemDetails(id)).item.category).toBe('打车费')
+})
+
 it('keeps groups atomic, separates submitter and owner, and scopes receipts to their browser', async () => {
   const { a, b, registration, base, gates } = await fixture()
   const guest = browser(),
@@ -828,7 +998,7 @@ it('keeps groups atomic, separates submitter and owner, and scopes receipts to t
   })
   expect(checked).toHaveLength(2)
   expect(checked[0].issues[0]).toContain('疑似重票')
-  expect(checked[0].issues).toContain('发票与凭证文件相同，请核对凭证')
+  expect(checked[0].issues).toContain('发票与付款截图文件相同，请核对付款截图')
   expect((await staff.json<ContestDetails>(base)).counts.approved).toBe(0)
   await staff.send(base + '/collection', {
     ...gates,
@@ -1932,7 +2102,7 @@ it('limits storage deletion to selected current files, preserving receipts, expo
       status: '已确认',
       files: [
         { deleted: true },
-        { id: proof.id, kind: '凭证', name: expect.stringContaining('_凭证01.pdf') },
+        { id: proof.id, kind: '凭证', name: expect.stringContaining('_付款截图01.pdf') },
       ],
     })
     const job = (await itemDetails(r.id)).jobs[0]

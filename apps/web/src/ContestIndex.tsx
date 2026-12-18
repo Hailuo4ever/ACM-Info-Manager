@@ -10,7 +10,6 @@ import {
   LinkOutlined,
 } from '@ant-design/icons'
 import {
-  defaultCategories,
   defaultPrizes,
   types,
   titles,
@@ -42,9 +41,7 @@ export function ContestForm({
       button={item ? {} : { type: 'primary', icon: <PlusOutlined aria-hidden /> }}
       width={680}
       initial={
-        item
-          ? { ...item, tagIds: item.tags.map((t) => t.id) }
-          : { categories: defaultCategories, prizes: defaultPrizes, solo: false }
+        item ? { ...item, tagIds: item.tags.map((t) => t.id) } : { prizes: defaultPrizes, solo: false }
       }
       onSave={async (v) => {
         const r = await post<{ id: string }>('admin/contests', { ...v, id: item?.id })
@@ -92,9 +89,6 @@ export function ContestForm({
           <Checkbox disabled={registered}>个人赛</Checkbox>
         </Form.Item>
       </div>
-      <Field name="categories" need label="报销类别（回车添加）">
-        <Select mode="tags" />
-      </Field>
       <Field name="prizes" label="奖项预设">
         <Select mode="tags" />
       </Field>

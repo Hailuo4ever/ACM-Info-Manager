@@ -1,4 +1,4 @@
-import type { Material, RecordData } from '@club/shared'
+import { materialLabel, type Material, type RecordData } from '@club/shared'
 import type Database from 'better-sqlite3'
 
 export function safeSegment(value: string) {
@@ -18,7 +18,7 @@ function extension(name: string) {
 }
 
 export function uploadName(id: string, name: string, contest?: string | null, kind?: Material['kind']) {
-  const label = contest ? `${contest}_比赛附件` : kind || '附件'
+  const label = contest ? `${contest}_比赛附件` : kind ? materialLabel(kind) : '附件'
   return `${label}_${id.slice(0, 10)}${extension(name)}`
 }
 
@@ -28,10 +28,10 @@ export function nameMaterials(contest: string, item: string, data: RecordData): 
     .filter((v): v is string => v !== null)
     .map(safeSegment)
   const prefix = [contest, ...parts, 'M' + item].join('_')
-  const counters = { 发票: 0, 凭证: 0, 证书: 0 }
+  const counters = { 发票: 0, 凭证: 0, 行程单: 0, 证书: 0 }
   const files = data.files.map((file) => {
     const index = String(++counters[file.kind]).padStart(2, '0')
-    return { ...file, name: `${prefix}_${file.kind}${index}${extension(file.name)}` }
+    return { ...file, name: `${prefix}_${materialLabel(file.kind)}${index}${extension(file.name)}` }
   })
   function renameIssues(issues?: string[]) {
     return issues?.map((issue) => {

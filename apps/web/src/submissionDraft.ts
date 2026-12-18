@@ -1,8 +1,7 @@
 import { attachment, id, z, type Kind, type PublicItem } from '@club/shared'
 
-const draft = z.object({
+const group = z.object({
   batch: id,
-  started: z.number(),
   files: z.array(attachment),
   values: z.object({
     owner: z.string().optional(),
@@ -14,6 +13,12 @@ const draft = z.object({
     reported: z.boolean().optional(),
   }),
 })
+const draft = z.object({ started: z.number(), groups: z.array(group).min(1) })
+// Keep single-item drafts and their staged upload IDs usable after the upgrade.
+const savedDraft = draft.or(
+  group.extend({ started: z.number() }).transform(({ started, ...item }) => ({ started, groups: [item] })),
+)
+export type SubmissionGroup = z.infer<typeof group>
 export type SubmissionDraft = z.infer<typeof draft>
 
 export const entryDraft = (slug: string, registration: string, person: string, type: Kind) =>
@@ -28,7 +33,7 @@ export function readDraft(key: string) {
   try {
     const raw = sessionStorage.getItem(key)
     if (!raw) return
-    const result = draft.safeParse(JSON.parse(raw))
+    const result = savedDraft.safeParse(JSON.parse(raw))
     if (result.success && Date.now() - result.data.started < lifetime) return result.data
     sessionStorage.removeItem(key)
   } catch {

@@ -1,14 +1,29 @@
-import { useState, type Dispatch, type SetStateAction } from 'react'
+import { useEffect, useEffectEvent, useState, type Dispatch, type SetStateAction } from 'react'
 import { Button, Space, Tooltip } from 'antd'
 import { DeleteOutlined, SwapOutlined, CloudUploadOutlined, LoadingOutlined } from '@ant-design/icons'
-import { yuan, type Attachment, type Material, type MaterialCheck } from '@club/shared'
+import {
+  expenseKinds,
+  materialLabel,
+  yuan,
+  type Attachment,
+  type Material,
+  type MaterialCheck,
+} from '@club/shared'
 import { api } from './api'
 import { FilePreview } from './FilePreview'
 
 type Kind = Material['kind']
 type Failure = { file: File; kind: Kind; error: string }
-const visibleName = (file: Material) => file.name.replace(/^(发票|凭证)_/, file.kind + '_')
-export const materialKinds = (award: boolean): Kind[] => (award ? ['证书'] : ['发票', '凭证'])
+const visibleName = (file: Material) =>
+  file.name.replace(/^(发票|凭证|付款截图)_/, materialLabel(file.kind) + '_')
+export const materialKinds = (award: boolean, category = '', allowItinerary = false): Kind[] =>
+  award ? ['证书'] : expenseKinds(allowItinerary ? '打车费' : category)
+const hints: Record<Kind, string> = {
+  证书: '证书扫描件或电子证书',
+  发票: '电子发票、纸质发票照片',
+  凭证: '请保留实付金额和时间',
+  行程单: '打车平台出具的行程单',
+}
 export function MaterialPicker({
   files,
   change,
@@ -18,6 +33,8 @@ export function MaterialPicker({
   endpoint,
   batch,
   award,
+  category,
+  allowItinerary,
   missing = [],
   checks = [],
 }: {
@@ -29,6 +46,8 @@ export function MaterialPicker({
   endpoint: string
   batch: string
   award: boolean
+  category?: string
+  allowItinerary?: boolean
   missing?: Kind[]
   checks?: MaterialCheck[]
 }) {
@@ -37,6 +56,10 @@ export function MaterialPicker({
   const [drag, highlight] = useState<Kind>()
   const [removed, setRemoved] = useState<{ file: Material; index: number }[]>([])
   const latest = removed.at(-1)
+  const kinds = materialKinds(award, category, allowItinerary)
+  const hasErrors = errors.some((error) => kinds.includes(error.kind))
+  const reportFailure = useEffectEvent(onFailure)
+  useEffect(() => reportFailure(hasErrors), [hasErrors])
   function remove(file: Material) {
     const index = files.findIndex((f) => f.id === file.id)
     setRemoved((old) => [...old, { file, index }])
@@ -48,15 +71,11 @@ export function MaterialPicker({
     change((old) => old.toSpliced(index, 0, file))
     setRemoved((old) => old.slice(0, -1))
   }
-  function showErrors(next: Failure[]) {
-    setErrors(next)
-    onFailure(next.length > 0)
-  }
   async function upload(kind: Kind, list: File[], retry?: Failure) {
     if (disabled || !list.length) return
     onBusy(true)
     const failed = errors.filter((e) => e !== retry)
-    showErrors(failed)
+    setErrors([...failed])
     try {
       for (const [i, file] of list.entries()) {
         setActive({ kind, name: file.name, index: i + 1, total: list.length })
@@ -73,23 +92,26 @@ export function MaterialPicker({
         }
       }
     } finally {
-      showErrors([...failed])
+      setErrors([...failed])
       setActive(undefined)
       onBusy(false)
     }
   }
   return (
-    <div className={award ? 'certificate-picker' : 'materials'}>
-      {materialKinds(award).map((kind) => {
+    <div
+      className={award ? 'certificate-picker' : kinds.length === 3 ? 'materials with-itinerary' : 'materials'}
+    >
+      {kinds.map((kind) => {
         const added = files.filter((f) => f.kind === kind)
+        const label = materialLabel(kind)
         const other = kind === '发票' ? '凭证' : '发票'
         const invalid = missing.includes(kind)
         return (
           <section key={kind}>
             <div className="material-header">
-              <strong>{kind}</strong>
+              <strong>{label}</strong>
               {invalid ? (
-                <span role="alert">请添加{kind}</span>
+                <span role="alert">请添加{label}</span>
               ) : (
                 <span>{added.length ? `已添加 ${added.length} 份` : '待添加'}</span>
               )}
@@ -114,18 +136,12 @@ export function MaterialPicker({
                 </>
               ) : (
                 <>
-                  <CloudUploadOutlined /> 添加{kind}
-                  <small>
-                    {award
-                      ? '证书扫描件或电子证书'
-                      : kind === '发票'
-                        ? '电子发票、纸质发票照片'
-                        : '付款截图、行程单、订单明细'}
-                  </small>
+                  <CloudUploadOutlined /> 添加{label}
+                  <small>{hints[kind]}</small>
                 </>
               )}
               <input
-                aria-label={`上传${kind}`}
+                aria-label={`上传${label}`}
                 aria-invalid={invalid}
                 type="file"
                 multiple
@@ -155,7 +171,7 @@ export function MaterialPicker({
                     <Button
                       size="small"
                       disabled={disabled}
-                      onClick={() => showErrors(errors.filter((e) => e !== error))}
+                      onClick={() => setErrors(errors.filter((e) => e !== error))}
                     >
                       忽略
                     </Button>
@@ -168,12 +184,12 @@ export function MaterialPicker({
                 <div className="material" key={f.id}>
                   <div>
                     <FilePreview file={{ ...f, name }} batch={batch} admin={endpoint.startsWith('admin/')} />
-                    {!award && (
-                      <Tooltip title={`移到${other}`}>
+                    {(kind === '发票' || kind === '凭证') && (
+                      <Tooltip title={`移到${materialLabel(other)}`}>
                         <Button
                           type="text"
                           disabled={disabled}
-                          aria-label={`移到${other} ${name}`}
+                          aria-label={`移到${materialLabel(other)} ${name}`}
                           icon={<SwapOutlined />}
                           onClick={() =>
                             change((old) =>

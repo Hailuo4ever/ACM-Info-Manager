@@ -3,6 +3,7 @@ import type { Recognize } from '@club/recognition'
 import { isDeepStrictEqual } from 'node:util'
 import {
   compareAmounts,
+  expenseCategory,
   invoice,
   invoicePreview,
   invoiceResult,
@@ -58,9 +59,9 @@ function reviewBill(
     item?.category &&
     bill.suggestedCategory &&
     bill.suggestedCategory !== '其他费用' &&
-    bill.suggestedCategory !== item.category
+    expenseCategory(bill.suggestedCategory) !== expenseCategory(item.category)
   )
-    issues.add(`类别可能不符，建议${bill.suggestedCategory}`)
+    issues.add(`类别可能不符，建议${expenseCategory(bill.suggestedCategory)}`)
   return { issues: [...issues], excluded }
 }
 
@@ -123,14 +124,14 @@ function supplementChecks(s: Store, item: Item, list: Upload[], checks: Material
   const invoices = new Set(original.filter((f) => kinds.get(f.id) === '发票').map((f) => f.digest))
   const proofs = new Set(original.filter((f) => kinds.get(f.id) === '凭证').map((f) => f.digest))
   for (const file of list) {
-    if (file.kind === '证书') continue
+    if (file.kind !== '发票' && file.kind !== '凭证') continue
     if (!(file.kind === '发票' ? proofs : invoices).has(file.digest)) continue
     let check = checks.find((c) => c.id === file.id)
     if (!check) {
       check = { id: file.id, kind: file.kind, cents: null, issues: [] }
       checks.push(check)
     }
-    check.issues.push('与原组的' + (file.kind === '发票' ? '凭证' : '发票') + '相同，请核对分类')
+    check.issues.push('与原组的' + (file.kind === '发票' ? '付款截图' : '发票') + '相同，请核对分类')
   }
   const invoice = checks.find((c) => c.kind === '发票')
   if (invoice) {
@@ -153,6 +154,8 @@ function supplementChecks(s: Store, item: Item, list: Upload[], checks: Material
   }
 }
 
+const duplicateIssue = '疑似重票，请核对是否重复提交'
+
 export function checkUploads(s: Store, list: Upload[], expense: Expense | Item): MaterialCheck[] {
   const school = s.setting('school') || ''
   const tax = s.setting('tax') || ''
@@ -167,8 +170,8 @@ export function checkUploads(s: Store, list: Upload[], expense: Expense | Item):
       result.pending = true
       continue
     }
-    if (kind === '发票' && proofs.has(digest)) result.issues.push('发票与凭证文件相同，请核对凭证')
-    if (kind === '发票' && duplicates.has(digest)) result.issues.push('疑似重票，请核对是否重复提交')
+    if (kind === '发票' && proofs.has(digest)) result.issues.push('发票与付款截图文件相同，请核对付款截图')
+    if (kind === '发票' && duplicates.has(digest)) result.issues.push(duplicateIssue)
     if ('error' in recognition) {
       result.failed = true
       result.issues.push(recognition.error)
@@ -177,13 +180,12 @@ export function checkUploads(s: Store, list: Upload[], expense: Expense | Item):
     const { invoices, payment } = recognition
     if (kind === '凭证') {
       if (payment) result.cents = payment.cents
-      else result.issues.push(invoices.length ? '这份凭证像是发票，请核对分类' : '未能识别实付金额')
+      else result.issues.push(invoices.length ? '这份付款截图像是发票，请核对分类' : '未能识别实付金额')
       continue
     }
     const { error } = invoiceReading(recognition)
     if (error) result.issues.push(error)
-    if (invoices.some((bill) => duplicates.has(identifier(bill))))
-      result.issues.push('疑似重票，请核对是否重复提交')
+    if (invoices.some((bill) => duplicates.has(identifier(bill)))) result.issues.push(duplicateIssue)
     for (const bill of invoices) {
       const { issues } = reviewBill(bill, expense, school, tax, [])
       if (!bill.number) result.issues.push('未识别发票号码')
@@ -216,7 +218,14 @@ export function requireExplanation(
     }
   }
   if (reported) issues.push('队员反馈识别有误')
-  check(!issues.length || note.trim(), '请填写补充说明，说明识别差异和实际情况', 400)
+  // Independent draft previews cannot see repeat invoices in another group of the same submission.
+  check(
+    !issues.length || note.trim(),
+    checks.some((file) => file.issues.includes(duplicateIssue))
+      ? `${duplicateIssue}。确认无误后请填写补充说明`
+      : '请填写补充说明，说明识别差异和实际情况',
+    400,
+  )
   return issues.length ? issues : undefined
 }
 
@@ -262,7 +271,7 @@ export function inspect(s: Store, records: Item[]): Job[] {
   return rows.map(({ retry: _retry, ...row }) => {
     const hash = hashes.get(row.file)
     const common = duplicates(hash)
-    if (proofs.has(`${row.item}/${hash}`)) common.push('发票与凭证文件相同，请核对凭证')
+    if (proofs.has(`${row.item}/${hash}`)) common.push('发票与付款截图文件相同，请核对付款截图')
     const checks = (row.corrected ?? row.original).map((bill) =>
       reviewBill(bill, submissions.get(row.item), school, tax, [...common, ...duplicates(identifier(bill))]),
     )
@@ -442,7 +451,7 @@ export function recognitionRoutes(app: App, s: Store, enabled: boolean, read: Re
         .where(eq(files.id, path(req).id))
         .get(),
     )
-    check(file.item && file.kind === '凭证' && file.mime.startsWith('image/'), '请选择已提交的图片凭证', 400)
+    check(file.item && file.kind === '凭证' && file.mime.startsWith('image/'), '请选择已提交的付款截图', 400)
     if (file.recognition && 'payment' in file.recognition && file.recognition.payment)
       return { payment: file.recognition.payment }
     try {

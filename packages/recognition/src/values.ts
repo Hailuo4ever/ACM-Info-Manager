@@ -57,7 +57,7 @@ export function category(bill: Fields) {
   const summary = bill.summary ?? ''
   if (/住宿|房费|酒店/.test(summary)) return '住宿费'
   if (/参赛|报名|比赛|会务|会议|竞赛/.test(summary)) return '报名费'
-  if (/客运|出租车|网约车|打车/.test(summary)) return '市内交通费'
+  if (/客运|出租车|网约车|打车/.test(summary)) return '打车费'
   if (/餐饮|餐费/.test(summary)) return '餐费'
   return '其他费用'
 }

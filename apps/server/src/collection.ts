@@ -4,6 +4,9 @@ import {
   request,
   awardInfo,
   attachment,
+  expenseCategory,
+  expenseKinds,
+  materialLabel,
   localTime,
   state,
   types,
@@ -14,6 +17,7 @@ import {
   label,
   type Contest,
   type Kind,
+  type Material,
   memberIds,
   type Registration,
   type Entry,
@@ -76,15 +80,40 @@ function snapshot(
     names: memberIds(t).map((mid) => names.get(mid)!),
   }
 }
-function markReceived(s: Store, t: Registration, type: Kind, owner: string | null, teacher: string | null) {
-  if (type === 'awards' && !teacher)
+type Submission = z.infer<typeof request>
+function submissionGroups(type: Kind, body: unknown) {
+  if (!body || typeof body !== 'object' || !('groups' in body)) return [request.parse(body)]
+  check(type === 'expenses', '请分别提交获奖证书', 400)
+  const groups = z.array(request).min(1).parse(body.groups)
+  const { registration, submitter } = groups[0]
+  check(
+    groups.every((g) => g.registration === registration && g.submitter === submitter),
+    '请核对各份材料的参赛记录和提交人',
+    400,
+  )
+  check(new Set(groups.map((g) => g.batch)).size === groups.length, '请勿重复提交同一份材料', 409)
+  return groups
+}
+function requireExpenseFiles(category: string, files: Material[]) {
+  const missing = expenseKinds(category).filter((kind) => !files.some((f) => f.kind === kind && !f.deleted))
+  check(!missing.length, `请为「${category}」上传${missing.map(materialLabel).join('、')}`, 400)
+}
+function markReceived(
+  s: Store,
+  t: Registration,
+  type: Kind,
+  groups: Pick<Submission, 'owner' | 'teacher'>[],
+) {
+  if (type === 'awards' && !groups[0].teacher)
     s.db.update(registrations).set({ progress: '收集中' }).where(eq(registrations.id, t.id)).run()
-  if (type === 'expenses' && owner)
+  if (type === 'expenses' && t.waived.length) {
+    const owners = new Set(groups.map((g) => g.owner))
     s.db
       .update(registrations)
-      .set({ waived: t.waived.filter((mid) => mid !== owner) })
+      .set({ waived: t.waived.filter((mid) => !owners.has(mid)) })
       .where(eq(registrations.id, t.id))
       .run()
+  }
 }
 export function collectionRoutes(app: App, s: Store, read: Recognize) {
   const { db } = s,
@@ -155,7 +184,7 @@ export function collectionRoutes(app: App, s: Store, read: Recognize) {
     const { batch, kind } = z.object({ batch: id, kind: attachment.shape.kind.optional() }).parse(req.query)
     if (kind && kind !== '证书') check(expenses, '当前不可上传报销材料', 409)
     const file = await upload(s, req, scope, contest)
-    if (kind && kind !== '证书') scan(stagedFiles(s, scope, batch, [{ ...file, kind }]))
+    if (kind === '发票' || kind === '凭证') scan(stagedFiles(s, scope, batch, [{ ...file, kind }]))
     return file
   }
   app.post(entry + '/uploads', async (req) => {
@@ -233,90 +262,113 @@ export function collectionRoutes(app: App, s: Store, read: Recognize) {
   })
   for (const type of types) {
     function create(c: Contest, req: FastifyRequest, res: FastifyReply, internal: boolean) {
-      const { batch, awardDate, reported, ...input } = request.parse(req.body)
+      const groups = submissionGroups(type, req.body)
+      const { registration, submitter } = groups[0]
+      const batches = groups.map((g) => g.batch)
       const scope = internal ? adminScope(req, c) : 's/' + c.slug
-      return db.transaction(() => {
-        const prior = db.select().from(items).where(eq(items.batch, batch)).get()
-        if (prior) {
+      const result = db.transaction(() => {
+        // A retry must cover only existing batches from the same authorized receipt.
+        const prior = db.select().from(items).where(inArray(items.batch, batches)).all()
+        if (prior.length) {
+          const receipt = prior[0].receipt
           check(
-            prior.contest === c.id &&
-              prior.type === type &&
-              (internal ? prior.admin === req.user.id : !!prior.receipt && authorize(s, req, prior.receipt)),
-            '该批次已经提交',
+            prior.length === groups.length &&
+              prior.every(
+                (row) =>
+                  row.contest === c.id &&
+                  row.type === type &&
+                  row.data.registration === registration &&
+                  row.data.submitter === submitter &&
+                  (internal ? row.admin === req.user.id : receipt && row.receipt === receipt),
+              ),
+            '该批次已经提交，请查看提交记录',
             409,
           )
-          return { id: prior.id, receipt: prior.receipt }
+          if (!internal && receipt) authorize(s, req, receipt)
+          const byBatch = new Map(prior.map((row) => [row.batch, row.id]))
+          const ids = batches.map((batch) => byBatch.get(batch)!)
+          return { id: ids[0], ids, receipt, token: undefined }
         }
         check(internal || state(c[type]) === '收集中', '收集已截止', 409)
-        const t = required(allRegistrations(s, c.id).find((t) => t.id === input.registration))
-        const { owner, submitter, teacher } = input
+        const t = required(allRegistrations(s, c.id).find((t) => t.id === registration))
         check(
-          (internal || (submitter && !teacher)) && (!submitter || memberIds(t).includes(submitter)),
+          (internal || (submitter && !groups[0].teacher)) && (!submitter || memberIds(t).includes(submitter)),
           '请核对参赛人姓名',
           400,
         )
-        validateOwner(type, t, owner, teacher)
-        verifyKinds(type, input.files)
-        if (type === 'expenses') {
-          check(input.cents > 0 && c.categories.includes(input.category), '请核对申报金额和费用类别', 400)
-          check(
-            ['发票', '凭证'].every((k) => input.files.some((f) => f.kind === k)),
-            '请同时提交发票与凭证',
-            400,
-          )
-        } else input.cents = 0
-        const list = stagedFiles(s, scope, batch, input.files)
-        const names = snapshot(s, t, submitter, owner, teacher)
-        // A file can change categories between upload and submission.
-        if (!internal && type === 'expenses') scan(list)
-        const uploadIssues =
-          !internal && type === 'expenses'
-            ? requireExplanation(s, list, { ...input, snapshot: names }, input.note, reported)
-            : undefined
-        let rid: string | null = null,
-          token = ''
-        if (!internal && submitter) {
-          const receipt = receiptForSubmitter(s, req, t, submitter)
-          token = receipt.token
-          rid = receipt.id
+        const receipt = !internal && submitter ? receiptForSubmitter(s, req, t, submitter) : null
+        const saveGroup = ({ batch, awardDate, reported, ...input }: Submission) => {
+          const { owner, teacher } = input
+          validateOwner(type, t, owner, teacher)
+          verifyKinds(type, input.files)
+          if (type === 'expenses') {
+            input.category = expenseCategory(input.category)
+            check(input.cents > 0 && c.categories.includes(input.category), '请核对申报金额和费用类别', 400)
+            requireExpenseFiles(input.category, input.files)
+            check(
+              expenseKinds(input.category).includes('行程单') ||
+                !input.files.some((f) => f.kind === '行程单'),
+              '请将行程单添加到打车费材料中',
+              400,
+            )
+          } else input.cents = 0
+          const list = stagedFiles(s, scope, batch, input.files)
+          const names = snapshot(s, t, submitter, owner, teacher)
+          // A file can change categories between upload and submission.
+          if (!internal && type === 'expenses') scan(list)
+          const uploadIssues =
+            !internal && type === 'expenses'
+              ? requireExplanation(s, list, { ...input, snapshot: names }, input.note, reported)
+              : undefined
+          const data = {
+            ...input,
+            ...(type === 'awards' && awardDate ? { award: { date: awardDate, level: '', note: '' } } : {}),
+            snapshot: names,
+            uploadIssues,
+            approved: null,
+            additions: [],
+            memo: '',
+            date: '',
+            code: '',
+            reason: '',
+          }
+          const row = db
+            .insert(items)
+            .values({
+              batch,
+              contest: c.id,
+              receipt: receipt?.id ?? null,
+              admin: internal ? req.user.id : null,
+              data,
+              type,
+              created: localTime(),
+              status: '待核对',
+              version: 1,
+            })
+            .returning()
+            .get()
+          attach(s, list, row.id)
+          db.update(items)
+            .set({ data: saveMaterialNames(s, c.id, row.id, data) })
+            .where(eq(items.id, row.id))
+            .run()
+          if (internal) s.log(req.user, `代录材料 #${row.id}`)
+          return row.id
         }
-        const data = {
-          ...input,
-          ...(type === 'awards' && awardDate ? { award: { date: awardDate, level: '', note: '' } } : {}),
-          snapshot: names,
-          uploadIssues,
-          approved: null,
-          additions: [],
-          memo: '',
-          date: '',
-          code: '',
-          reason: '',
-        }
-        const row = db
-          .insert(items)
-          .values({
-            batch,
-            contest: c.id,
-            receipt: rid,
-            admin: internal ? req.user.id : null,
-            data,
-            type,
-            created: localTime(),
-            status: '待核对',
-            version: 1,
-          })
-          .returning()
-          .get()
-        attach(s, list, row.id)
-        db.update(items)
-          .set({ data: saveMaterialNames(s, c.id, row.id, data) })
-          .where(eq(items.id, row.id))
-          .run()
-        markReceived(s, t, type, owner, teacher)
-        if (rid) remember(res, rid, token)
-        if (internal) s.log(req.user, `代录材料 #${row.id}`)
-        return { id: row.id, receipt: rid, token }
+        const ids = groups.map((group, index) => {
+          try {
+            return saveGroup(group)
+          } catch (error) {
+            if (groups.length > 1 && error instanceof Error && 'statusCode' in error)
+              error.message = `第 ${index + 1} 份材料 · ${error.message}`
+            throw error
+          }
+        })
+        markReceived(s, t, type, groups)
+        return { id: ids[0], ids, receipt: receipt?.id ?? null, token: receipt?.token }
       })
+      if (result.receipt && result.token) remember(res, result.receipt, result.token)
+      return result
     }
     app.post(`${entry}/${type}`, async (req, res) => create(bySlug(req), req, res, false))
     app.post(`${admin}/${type}`, async (req, res) => create(competition(s, path(req).id), req, res, true))
@@ -425,10 +477,13 @@ export function collectionRoutes(app: App, s: Store, read: Recognize) {
         ...fields,
         approved: status === '已确认' && old.type === 'expenses' ? (input.approved ?? prev.cents) : null,
       }
+      if (old.type === 'expenses') data.category = expenseCategory(data.category)
+      // Displaying a legacy category under its new name is not a reclassification.
+      const reclassified = data.category !== unpack(old).category
       const reassigned =
         data.registration !== prev.registration || data.owner !== prev.owner || data.teacher !== prev.teacher
       if (status === '需补件') check(old.receipt, '代录材料请由管理员追加附件', 400)
-      if (['需补件', '已作废'].includes(status) || reassigned || data.category !== prev.category)
+      if (['需补件', '已作废'].includes(status) || reassigned || reclassified)
         check(input.reason, '请填写处理原因', 400)
       const target = required(allRegistrations(s, c.id).find((t) => t.id === data.registration))
       if (reassigned) {
@@ -437,17 +492,18 @@ export function collectionRoutes(app: App, s: Store, read: Recognize) {
           ...snapshot(s, target, null, data.owner, data.teacher),
           submitter: prev.snapshot.submitter,
         }
-        markReceived(s, target, old.type, data.owner, data.teacher)
+        markReceived(s, target, old.type, [data])
       }
       if (files.length) {
         verifyKinds(old.type, files)
         attach(s, stagedFiles(s, adminScope(req, c), required(batch), files), old.id)
         data.files = [...data.files, ...files]
       }
-      if (old.type === 'expenses' && data.category !== prev.category)
+      if (old.type === 'expenses' && reclassified) {
         check(c.categories.includes(data.category), '类别无效', 400)
-      if (old.type === 'awards' && status === '需补件')
-        markReceived(s, target, old.type, data.owner, data.teacher)
+        if (expenseKinds(data.category).includes('行程单')) requireExpenseFiles(data.category, data.files)
+      }
+      if (old.type === 'awards' && status === '需补件') markReceived(s, target, old.type, [data])
       s.log(req.user, `材料 #${old.id} · ${status} ${input.reason}`)
       return reviseMaterial(s, old, version, req.user.login, data, status, input.reason)
     })
