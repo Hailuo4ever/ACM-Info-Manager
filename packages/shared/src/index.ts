@@ -165,7 +165,7 @@ export function memberIds(r: Registration) {
 }
 export type NamedPerson = Pick<Person, 'id' | 'name'>
 export type PublicRegistration = { id: string; name: string } & (
-  { kind: 'team'; people: NamedPerson[] } | { kind: 'individual'; member: string }
+  { kind: 'team'; people: NamedPerson[]; teamDeleted?: boolean } | { kind: 'individual'; member: string }
 )
 // Only add public member names when multiple entries use the same contest name.
 export function registrationLabels(rows: (Registration | PublicRegistration)[], people: NamedPerson[] = []) {
@@ -187,7 +187,7 @@ export type Entry = Pick<
   Contest,
   'name' | 'start' | 'location' | 'expenses' | 'awards' | 'categories' | 'prizes' | 'slug' | 'solo'
 > & { registrations: PublicRegistration[]; history: string[] }
-export type ContestDeletion = {
+type DeletionPreview = {
   token: string
   registrations: number
   submissions: number
@@ -195,6 +195,8 @@ export type ContestDeletion = {
   files: number
   bytes: number
 }
+export type ContestDeletion = DeletionPreview
+export type TeamDeletion = DeletionPreview & Pick<Team, 'name' | 'version'>
 export const attachment = z.object({
   id: fileId,
   name: label,

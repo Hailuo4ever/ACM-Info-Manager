@@ -263,11 +263,6 @@ function correctName(s: Store, teamId: string, name: string, actor: string, reas
 export function teamRoutes(app: App, s: Store) {
   const { db } = s
   const base = '/api/admin/teams'
-  function current(teamId: string, version: number) {
-    const row = required(db.select().from(teams).where(eq(teams.id, teamId)).get())
-    check(row.version === version, '队伍已变更，请刷新后重试', 409)
-    return row
-  }
   function uniqueTeam(name: string, memberKey: string, existing?: string) {
     const match = db
       .select({ id: teams.id })
@@ -341,15 +336,5 @@ export function teamRoutes(app: App, s: Store) {
       },
       { behavior: 'immediate' },
     )
-  })
-  app.post(base + '/:id/delete', async (req) => {
-    const { version } = z.object({ version: positiveInt }).parse(req.body)
-    return db.transaction(() => {
-      const row = current(param(req), version)
-      db.delete(teamMembers).where(eq(teamMembers.team, row.id)).run()
-      db.delete(teams).where(eq(teams.id, row.id)).run()
-      s.log(req.user, `删除队伍 #${row.id} ${row.name}`)
-      return { ok: true }
-    })
   })
 }

@@ -96,7 +96,8 @@ export function Submission({
       ? entryDraft(entry.slug, registration.id, submitter, type)
       : undefined
   const personal = registration?.kind === 'individual' ? registration.member : undefined
-  const defaultOwner = personal ?? (award ? wholeTeam : (submitter ?? wholeTeam))
+  const teamDeleted = registration?.kind === 'team' && registration.teamDeleted
+  const defaultOwner = personal ?? (!award && submitter ? submitter : teamDeleted ? undefined : wholeTeam)
   const chooseOwner = !personal || (award && !!admin?.teachers.length)
   const [form] = Form.useForm()
   const [draft] = useState(() => (key ? readDraft(key) : undefined))
@@ -111,6 +112,7 @@ export function Submission({
     (draft?.groups ?? [newGroup()]).map((group) => {
       const values: SubmissionGroup['values'] = { owner: defaultOwner, ...group.values }
       if (personal) values.owner = personal
+      if (teamDeleted && values.owner === wholeTeam) values.owner = undefined
       if (
         values.owner &&
         values.owner !== wholeTeam &&
@@ -164,7 +166,7 @@ export function Submission({
       missing,
       checkInput,
       emptySupplement: !!supplement && !activeFiles.length && !values.note?.trim(),
-      checkEnabled: !award && !admin && !!checkInput.files.length,
+      checkEnabled: !award && !admin && !!checkInput.files.length && (!teamDeleted || !!values.owner),
     }
   })
   const recognition = useQueries({
@@ -291,7 +293,7 @@ export function Submission({
           ...base,
           registration: registration.id,
           submitter,
-          ...ownerFields(chooseOwner ? fields.owner : defaultOwner),
+          ...ownerFields(chooseOwner ? fields.owner : personal!),
           cents: award ? 0 : cents(fields.amount),
           category: fields.category === '__other' ? fields.custom : fields.category,
           awardDate: fields.awardDate,
@@ -532,6 +534,7 @@ export function Submission({
           </Popconfirm>
         )}
       </div>
+      {teamDeleted && <p className="muted">该队伍已删除，本场仍可提交个人材料。</p>}
       <div ref={root}>{items.map(renderGroup)}</div>
       {canAdd && (
         <div className="expense-controls">

@@ -113,9 +113,12 @@ test('相同队名按成员区分、批量报名按队选老师、比赛可同�
     await save(page)
     await expect(button(page, '同阵容新队名')).toBeVisible()
     const copied = page.getByRole('row').filter({ hasText: '同阵容新队名' })
-    await copied.getByText('编辑', { exact: true }).click()
+    await copied.getByText('同阵容新队名', { exact: true }).click()
+    await button(page, '编辑队伍').click()
     await choose(page, '队员', '张四')
     await save(page)
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.ant-drawer-content')).toBeHidden()
     await expect(copied).toContainText('张四')
     await nav.getByText('比赛管理').click()
     await page.getByRole('button', { name: /新建比赛/ }).click()
@@ -199,7 +202,10 @@ test('相同队名按成员区分、批量报名按队选老师、比赛可同�
     await expect(button(page, '周二')).toHaveCount(0)
     await nav.getByText('队伍管理').click()
     const correction = page.getByRole('row').filter({ hasText: '陈三' }).filter({ hasText: '同名队' })
-    await correction.getByText('更正', { exact: true }).click()
+    await expect(correction.getByText('更正', { exact: true })).toHaveCount(0)
+    await expect(correction.getByText('删除', { exact: true })).toHaveCount(1)
+    await correction.getByText('同名队', { exact: true }).click()
+    await button(page, '更正队伍').click()
     const form = page.getByRole('dialog', { name: '更正队伍' })
     await expect(form).toContainText('沈阳程序设计赛')
     await expect(form).toContainText('未交件')
@@ -209,6 +215,8 @@ test('相同队名按成员区分、批量报名按队选老师、比赛可同�
     await form.getByLabel('更正原因').fill('原名单漏填张四')
     await button(page, '确认更正').click()
     await expect(form).toBeHidden()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.ant-drawer-content')).toBeHidden()
     await expect(correction).toContainText('张四')
     const retired = page.getByRole('row').filter({ hasText: '林一（退役）' }).filter({ hasText: '同名队' })
     await retired.getByText('同名队', { exact: true }).click()
@@ -235,7 +243,8 @@ test('相同队名按成员区分、批量报名按队选老师、比赛可同�
     const receipt = (await page.locator('.ant-typography').innerText()).match(/\/r\/[0-9a-f]{64}/)![0]
     await page.goto(url + '/teams')
     await page.getByLabel('搜索队伍').fill('同名队 林一')
-    await button(page, '更正').click()
+    await button(page, '同名队').click()
+    await button(page, '更正队伍').click()
     await expect(form).toContainText('名单锁定')
     await expect(form.getByRole('combobox')).toHaveCount(0)
     await form.getByLabel('队伍名称').fill('一次通过')
@@ -244,11 +253,96 @@ test('相同队名按成员区分、批量报名按队选老师、比赛可同�
     await page.screenshot({ path: testInfo.outputPath('team-correction.png'), animations: 'disabled' })
     await button(page, '确认更正').click()
     await expect(form).toBeHidden()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.ant-drawer-content')).toBeHidden()
     await page.getByLabel('搜索队伍').clear()
     await expect(button(page, '一次通过')).toBeVisible()
     await page.goto(url + receipt)
     await expect(page.getByText(/_一次通过_全队_金奖_M/)).toBeVisible()
+    await page.goto(url + '/teams')
+    await page.getByLabel('搜索队伍').fill('一次通过')
+    await button(page, '删除').click()
+    const confirmation = page.getByRole('dialog', { name: /删除队伍「一次通过」/ })
+    await expect(confirmation).toContainText('1 个文件')
+    await expect(confirmation).toContainText('个人材料')
+    await button(page, '取消').click({ trial: true })
+    await expectFits(page)
+    await page.screenshot({ path: testInfo.outputPath('delete-team.png'), animations: 'disabled' })
+    await button(page, '取消').click()
+    await expect(confirmation).toBeHidden()
+    await expect(button(page, '一次通过')).toBeVisible()
+    await button(page, '删除').click()
+    await button(page, '确认删除').click()
+    await expect(page.getByText('没有符合条件的队伍')).toBeVisible()
+    await page.reload()
+    await expect(button(page, '同名队')).toBeVisible()
+    await expect(button(page, '一次通过')).toHaveCount(0)
     expect(errors).toEqual([])
+  } finally {
+    await app.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('社员和老师卡片仅显示常用资料，详情可编辑并保存', async ({ page }, testInfo) => {
+  const dir = mkdtempSync(join(tmpdir(), 'acm-directory-'))
+  const password = randomUUID()
+  const app = await build(dir, password)
+  const url = await app.listen({ host: '127.0.0.1', port: 0 })
+  try {
+    await page.goto(url)
+    await page.getByLabel('账号', { exact: true }).fill('admin')
+    await page.locator('[type=password]').fill(password)
+    await page.locator('button[type=submit]').click()
+    await expect(page.getByRole('navigation')).toBeVisible()
+    for (const kind of ['members', 'teachers']) {
+      const teacher = kind === 'teachers'
+      const name = teacher ? '周老师' : '陈一'
+      const number = teacher ? 'T0103' : '2026001'
+      const field = teacher ? '学历' : '班级'
+      const value = teacher ? '博士' : '计算机2601'
+      const phone = '13900000001'
+      for (const data of [
+        { name, number, college: '计算机科学与技术学院', phone },
+        { name: teacher ? '吴老师' : '张二' },
+        { name: teacher ? '陈老师' : '林三', number: '003', college: '数学学院' },
+      ]) {
+        const res = await page.request.post(`${url}/api/admin/${kind}/save`, {
+          headers: { 'x-club': '1' },
+          data,
+        })
+        expect(res.ok()).toBe(true)
+      }
+      await page.setViewportSize({ width: teacher ? 360 : 1280, height: 800 })
+      await page.goto(url + '/' + kind)
+      await expect(page.getByRole('article')).toHaveCount(3)
+      const card = page.getByRole('article', { name, exact: true })
+      await expect(card).toContainText(number)
+      await expect(card).toContainText('计算机科学与技术学院')
+      await expect(page.getByText(/待补资料|未填写|编辑档案|13900000001/)).toHaveCount(0)
+      await expectFits(page)
+      await card.getByRole('button', { name: '详细信息' }).click()
+      const drawer = page.locator('.ant-drawer-content')
+      await expect(drawer).toContainText(phone)
+      await expectFits(page)
+      await button(page, '编辑档案').click({ trial: true })
+      await page.screenshot({ path: testInfo.outputPath(kind + '-details.png'), animations: 'disabled' })
+      await button(page, '编辑档案').click()
+      await page.getByLabel(field, { exact: true }).fill(value)
+      await save(page)
+      await expect(drawer).toContainText(value)
+      await page.keyboard.press('Escape')
+      await expect(drawer).toBeHidden()
+      await page.reload()
+      await expect(card).toContainText(value)
+      await page.screenshot({
+        path: testInfo.outputPath(kind + '.png'),
+        fullPage: true,
+        animations: 'disabled',
+      })
+      await page.getByPlaceholder(/搜索姓名、学院/).fill(number)
+      await expect(page.getByRole('article')).toHaveCount(1)
+    }
   } finally {
     await app.close()
     rmSync(dir, { recursive: true, force: true })

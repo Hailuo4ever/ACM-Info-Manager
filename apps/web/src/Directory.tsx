@@ -1,9 +1,23 @@
 import { useState } from 'react'
-import { Button, Card, Checkbox, Descriptions, Drawer, Input, Modal, Select, Space, Tag, Upload } from 'antd'
+import {
+  Button,
+  Card,
+  Checkbox,
+  Descriptions,
+  Drawer,
+  Input,
+  List,
+  Modal,
+  Select,
+  Space,
+  Tag,
+  Upload,
+} from 'antd'
+import { ArrowRightOutlined } from '@ant-design/icons'
 import { Link } from 'react-router-dom'
 import { directoryFields, type Directory, type Person, type Participation } from '@club/shared'
 import { api, post, report, perform } from './api'
-import { AdminData, Editor, Heading, Listing } from './admin-ui'
+import { AdminData, Editor, Heading } from './admin-ui'
 import { Field, options } from './ui'
 
 type Preview = {
@@ -86,6 +100,7 @@ export function DirectoryPage({ kind }: { kind: Directory }) {
 function DirectoryList({ kind, list }: { kind: Directory; list: Person[] }) {
   const cols = directoryFields(kind),
     teacher = kind === 'teachers'
+  const summary = cols.filter(({ key }) => ['college', 'number', 'className', 'degree'].includes(key))
   const statuses = teacher ? ['启用', '停用'] : ['现役', '退役']
   const statusTag = (p: Person) => (
     <Tag color={p.inactive ? 'default' : 'green'}>{statuses[Number(p.inactive)]}</Tag>
@@ -121,11 +136,6 @@ function DirectoryList({ kind, list }: { kind: Directory; list: Person[] }) {
       </div>
     </Editor>
   )
-  const link = (p: Person) => (
-    <Button type="link" onClick={() => select(p.id)}>
-      {p.name}
-    </Button>
-  )
   return (
     <>
       <Heading title={teacher ? '指导老师' : '社员管理'}>
@@ -160,34 +170,42 @@ function DirectoryList({ kind, list }: { kind: Directory; list: Person[] }) {
           />
           共 {rows.length} 人
         </Space>
-        <Listing
-          rows={rows}
-          columns={[
-            { title: '姓名', render: (_, p) => link(p) },
-            { title: '状态', render: (_, p) => statusTag(p) },
-            { title: teacher ? '工号' : '学号', dataIndex: 'number' },
-            { title: '学院', dataIndex: 'college' },
-            { title: teacher ? '学历' : '班级', dataIndex: teacher ? 'degree' : 'className' },
-            {
-              title: '待补资料',
-              render: (_, p) =>
-                cols
-                  .filter((c) => !p[c.key])
-                  .map((c) => c.title)
-                  .join('、') || '已完整',
-            },
-            { title: '操作', render: (_, p) => edit(p) },
-          ]}
-          card={(p) => (
-            <div className="directory-summary">
-              <div>
-                {link(p)} {statusTag(p)}
-                {p.number && <small>{p.number}</small>}
-                {p.college && <small>{p.college}</small>}
-              </div>
-              {edit(p)}
-            </div>
-          )}
+        <List
+          rowKey="id"
+          dataSource={rows}
+          grid={{ gutter: 16, column: 3, xs: 1, sm: 2, md: 2 }}
+          pagination={{ hideOnSinglePage: true, pageSize: 15, showSizeChanger: false, responsive: true }}
+          renderItem={(p) => {
+            const details = summary.filter(({ key }) => p[key])
+            const open = () => select(p.id)
+            return (
+              <List.Item>
+                <article className="directory-card" aria-label={p.name}>
+                  <header>
+                    <h2>
+                      <Button type="link" onClick={open}>
+                        {p.name}
+                      </Button>
+                      {statusTag(p)}
+                    </h2>
+                    <Button onClick={open}>
+                      详细信息 <ArrowRightOutlined aria-hidden />
+                    </Button>
+                  </header>
+                  {!!details.length && (
+                    <dl>
+                      {details.map(({ key, title }) => (
+                        <div key={key}>
+                          <dt>{title}</dt>
+                          <dd>{p[key]}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  )}
+                </article>
+              </List.Item>
+            )
+          }}
         />
       </Card>
       {person && (
@@ -214,7 +232,7 @@ function DirectoryList({ kind, list }: { kind: Directory; list: Person[] }) {
             </Space>
           }
         >
-          <Descriptions column={2}>
+          <Descriptions column={{ xs: 1, sm: 2, md: 2, lg: 2, xl: 2, xxl: 2 }}>
             {cols.map((c) => (
               <Descriptions.Item key={c.key} label={c.title}>
                 {c.key === 'document' && person.document ? (
@@ -228,7 +246,7 @@ function DirectoryList({ kind, list }: { kind: Directory; list: Person[] }) {
                     查看证件号码
                   </Button>
                 ) : (
-                  person[c.key] || '未填写'
+                  person[c.key] || <span className="muted">—</span>
                 )}
               </Descriptions.Item>
             ))}
@@ -237,12 +255,14 @@ function DirectoryList({ kind, list }: { kind: Directory; list: Person[] }) {
             {({ registrations, awards }) => (
               <>
                 <h3>参赛记录</h3>
+                {!registrations.length && <span className="muted">暂无参赛记录</span>}
                 {registrations.map((r) => (
                   <Link className="row" key={r.id} to={`/contests/${r.contest}?tab=registrations`}>
                     {r.contestName} · {r.team ?? '个人赛'}
                   </Link>
                 ))}
                 <h3>获奖记录</h3>
+                {!awards.length && <span className="muted">暂无获奖记录</span>}
                 {awards.map((award) => (
                   <p key={award.id}>
                     {award.contestName} · {award.team ?? '个人赛'} · {award.category}

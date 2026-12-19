@@ -15,6 +15,7 @@ import { contestTagRoutes } from './contest-tags.ts'
 import { teamRoutes } from './teams.ts'
 import { registrationRoutes } from './registrations.ts'
 import { deletionRoutes } from './delete-contest.ts'
+import { teamDeletionRoutes } from './delete-team.ts'
 import { directoryRoutes } from './directory.ts'
 import { collectionRoutes } from './collection.ts'
 import { recognitionRoutes } from './recognition.ts'
@@ -50,6 +51,7 @@ export async function build(dir: string, initial?: string, jobs = false, read?: 
   contestRoutes(app, s)
   contestTagRoutes(app, s)
   teamRoutes(app, s)
+  teamDeletionRoutes(app, s)
   registrationRoutes(app, s)
   deletionRoutes(app, s)
   fileRoutes(app, s)

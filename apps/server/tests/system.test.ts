@@ -11,6 +11,7 @@ import {
   randomId,
   type ContestDetails,
   type ContestDeletion,
+  type TeamDeletion,
   type TeamDirectory,
   type TeamImpact,
   type Team,
@@ -1421,6 +1422,37 @@ it('counts competitions for the same three people separately under different tea
   expect(catalog.teams.find((t) => t.id === second.id)?.count).toBe(1)
   const history = await staff.json<TeamParticipation[]>(`${teams}/${second.id}/history`)
   expect(history).toMatchObject([{ contestName: '复赛', teachers: [] }])
+
+  // All three personal certificates belong to people, even on the first team's registration.
+  const certificates = async (contest: string, owners: (string | null)[]) => {
+    const base = `${admin}/contests/${contest}`
+    const [entry] = (await lineup(base)).registrations
+    const ids: string[] = []
+    for (const owner of owners) {
+      const batch = randomId()
+      const file = await staff.upload(batch, '证书', base)
+      await staff.send(base + '/awards', {
+        registration: entry.id,
+        owner,
+        submitter: null,
+        category: '金奖',
+        batch,
+        files: [file],
+      })
+      ids.push(file.id)
+    }
+    return ids
+  }
+  const personal = await certificates(one.id, [a, b, c])
+  const otherTeam = await certificates(two.id, [null])
+  await certificates(three.id, [null])
+  const remove = `${teams}/${first.id}/delete`
+  const plan = await staff.json<TeamDeletion>(remove)
+  expect(plan).toMatchObject({ submissions: 1, files: 1, receipts: 0 })
+  await staff.send(remove, { token: plan.token })
+  expect(readdirSync(join(dir, 'uploads')).sort()).toEqual([...personal, ...otherTeam].sort())
+  const remaining = await staff.json<TeamDirectory>(teams)
+  expect(remaining.teams).toEqual(catalog.teams.filter((t) => t.id !== first.id))
 })
 
 it('enrolls teams atomically, with per-contest coaches and a preserved history after team deletion', async () => {
@@ -1430,7 +1462,8 @@ it('enrolls teams atomically, with per-contest coaches and a preserved history a
   const { id: c } = await staff.json(admin + '/members/save', { name: '丙' })
   const { id: coach } = await staff.json(admin + '/teachers/save', { name: '新老师' })
   const next = await staff.json<{ id: string }>(admin + '/contests', { name: '下一场', start: '2026-12-10' })
-  const route = admin + '/contests/' + next.id + '/registrations'
+  const second = admin + '/contests/' + next.id
+  const route = second + '/registrations'
   await staff.send(route, { members: [a] }, 400)
   await staff.send(route, { teams: [{ ...team, name: '单场别名' }] }, 400)
   await staff.send(route, { teams: [{ ...team, version: team.version + 1 }] }, 409)
@@ -1460,19 +1493,169 @@ it('enrolls teams atomically, with per-contest coaches and a preserved history a
     batch,
     files: [await guest.upload(batch, '证书')],
   })
-  await staff.send(current + '/delete', { version: team.version + 1 }, 409)
-  await staff.send(current + '/delete', team)
+  const remove = current + '/delete'
+  await staff.send(remove, { version: team.version }, 400)
+  const stale = await staff.json<TeamDeletion>(remove)
+  const [target, sameName] = (await lineup(second)).registrations
+  for (const row of [target, sameName]) {
+    const batch = randomId()
+    await staff.send(second + '/expenses', {
+      registration: row.id,
+      submitter: null,
+      owner: null,
+      category: '报名费',
+      cents: 1000,
+      batch,
+      files: [await staff.upload(batch, '发票', second), await staff.upload(batch, '凭证', second)],
+    })
+  }
+  await staff.send(remove, { token: stale.token }, 409)
+  await staff.send(`${admin}/items/${award.id}/review`, { version: 1, status: '需补件', reason: '缺页' })
+  await guest.upload(randomId(), '证书', `${publicPath}/receipts/${award.receipt}`)
+  const plan = await staff.json<TeamDeletion>(remove)
+  expect(plan).toMatchObject({
+    registrations: 2,
+    submissions: 2,
+    receipts: 1,
+    files: 4,
+    bytes: 4 * pdf.length,
+  })
+  await staff.send(remove, { token: plan.token })
   expect((await lineup(base)).teams.map((t) => t.id)).not.toContain(team.id)
   expect((await lineup(base)).registrations).toMatchObject([
     { kind: 'team', team: null, name: '测试队', people: [a, b], teachers: [teacher] },
   ])
-  expect((await guest.json<History>(`${publicPath}/receipts/${award.receipt}`)).items).toMatchObject([
-    { id: award.id },
-  ])
+  await guest.send(`${publicPath}/receipts/${award.receipt}`, undefined, 404)
+  await guest.send(publicPath + '/receipts/open', { token: award.token }, 404)
+  await staff.send(`${admin}/items/${award.id}`, undefined, 404)
+  const kept = await staff.json<ReviewData>(second + '/expenses')
+  expect(kept.items).toMatchObject([{ registration: sameName.id }])
+  expect(kept.jobs).toHaveLength(1)
+  const remaining = (await itemDetails(kept.items[0].id)).item.files.map((f) => f.id)
+  expect(readdirSync(join(dir, 'uploads')).sort()).toEqual(remaining.sort())
   expect((await guest.json<Entry>(entry)).registrations).toMatchObject([
-    { name: '测试队', people: [{ id: a }, { id: b }] },
+    { name: '测试队', teamDeleted: true, people: [{ id: a }, { id: b }] },
   ])
+  const retry = randomId()
+  const newAward = {
+    registration,
+    submitter: a,
+    category: '金奖',
+    batch: retry,
+    files: [await guest.upload(retry, '证书')],
+  }
+  await guest.send(entry + '/awards', { ...newAward, owner: null }, 409)
+  await guest.send(entry + '/awards', { ...newAward, owner: a })
   await staff.send(route, { teams: [overlap] }, 409)
+})
+
+it('removes team attachments and supplements without touching a shared receipt, personal files or teacher awards', async () => {
+  const { base, team, registration, a, b, teacher } = await fixture()
+  const remove = `${admin}/teams/${team.id}/delete`
+  const guest = browser()
+  const batch = randomId()
+  const personal = await guest.submitExpense({
+    registration,
+    submitter: a,
+    owner: b,
+    category: '报名费',
+    cents: 1000,
+    note: '代乙垫付报名费',
+    batch,
+    files: [await guest.upload(batch, '发票'), await guest.upload(batch, '凭证')],
+  })
+  const receipt = `${publicPath}/receipts/${personal.receipt}`
+  const award = { registration, owner: null, category: '金奖' }
+  const awardBatch = randomId()
+  const group = await guest.json<Receipt>(entry + '/awards', {
+    ...award,
+    submitter: a,
+    batch: awardBatch,
+    files: [await guest.upload(awardBatch, '证书')],
+  })
+  expect(group.receipt).toBe(personal.receipt)
+  const extra = randomId()
+  await staff.send(`${admin}/items/${group.id}/review`, { version: 1, status: '需补件', reason: '补充证书' })
+  const unfinished = await guest.upload(randomId(), '证书', receipt)
+  await guest.send(receipt + '/supplement', {
+    item: group.id,
+    version: 2,
+    batch: extra,
+    files: [await guest.upload(extra, '证书', receipt)],
+  })
+  const teacherBatch = randomId()
+  const coach = await staff.json(base + '/awards', {
+    ...award,
+    submitter: null,
+    teacher,
+    batch: teacherBatch,
+    files: [await staff.upload(teacherBatch, '证书', base)],
+  })
+  const document = await staff.file(`${base}/documents?batch=${randomId()}`, '邀请函.pdf')
+  const draft = await guest.upload(randomId(), '证书')
+  const plan = await staff.json<TeamDeletion>(remove)
+  expect(plan).toMatchObject({ submissions: 1, receipts: 0, files: 2 })
+  const credentials = { login: 'operator', password: pass }
+  await staff.send(admin + '/accounts', credentials)
+  const operator = browser()
+  await operator.send('/api/auth/login', credentials)
+  await operator.send(remove, undefined, 403)
+  await operator.send(remove, { token: plan.token }, 403)
+  await staff.send(remove, { token: plan.token })
+  const history = await guest.json<History>(receipt)
+  expect(history.items).toMatchObject([{ id: personal.id, owner: '乙' }])
+  const kept = [
+    ...history.items[0].files,
+    ...(await itemDetails(coach.id)).item.files,
+    document,
+    draft,
+    unfinished,
+  ]
+  expect(readdirSync(join(dir, 'uploads')).sort()).toEqual(kept.map((f) => f.id).sort())
+  for (const f of history.items[0].files)
+    expect((await guest.send(`${publicPath}/files/${f.id}`)).rawPayload).toEqual(pdf)
+  expect((await itemDetails(personal.id)).jobs).toHaveLength(1)
+})
+
+it('uses current ownership after reassignments even when file and receipt counts stay the same', async () => {
+  const { base, team, registration, a } = await fixture()
+  const { id: c } = await staff.json(admin + '/members/save', { name: '丙' })
+  const other = await staff.json(admin + '/teams', { name: '另一队', people: [c] })
+  await staff.send(base + '/registrations', { teams: [other] })
+  const second = (await lineup(base)).registrations[1].id
+  const guest = browser()
+  const submit = async (registration: string, submitter: string) => {
+    const batch = randomId()
+    return guest.json<Receipt>(entry + '/awards', {
+      registration,
+      submitter,
+      owner: null,
+      category: '金奖',
+      batch,
+      files: [await guest.upload(batch, '证书')],
+    })
+  }
+  const outgoing = await submit(registration, a)
+  const incoming = await submit(second, c)
+  const remove = `${admin}/teams/${team.id}/delete`
+  const stale = await staff.json<TeamDeletion>(remove)
+  const swap = (item: Receipt, registration: string) =>
+    staff.send(`${admin}/items/${item.id}/review`, {
+      registration,
+      version: 1,
+      status: '已确认',
+      reason: '选错队伍',
+    })
+  await swap(outgoing, second)
+  await swap(incoming, registration)
+  await staff.send(remove, { token: stale.token }, 409)
+  const plan = await staff.json<TeamDeletion>(remove)
+  expect(plan).toMatchObject({ submissions: 1, receipts: 1, files: 1 })
+  await staff.send(remove, { token: plan.token })
+  await guest.send(`${publicPath}/receipts/${incoming.receipt}`, undefined, 404)
+  const kept = await guest.json<History>(`${publicPath}/receipts/${outgoing.receipt}`)
+  expect(kept.items).toMatchObject([{ id: outgoing.id }])
+  expect(readdirSync(join(dir, 'uploads'))).toEqual([kept.items[0].files[0].id])
 })
 
 it('retains historical rosters while inactive people are unavailable for new registrations', async () => {

@@ -49,6 +49,7 @@ export function records(s: Store, type: Kind, contest?: string, confirmed = fals
 }
 function validateOwner(type: Kind, t: Registration, owner: string | null, teacher: string | null) {
   if (t.kind === 'individual' && teacher === null) check(owner === t.member, '个人赛材料须归属该参赛人', 400)
+  if (t.kind === 'team' && t.team === null) check(owner || teacher, '该队伍已删除，请选择个人归属', 409)
   check(owner === null || memberIds(t).includes(owner), '请核对费用或证书归属人', 400)
   check(
     teacher === null || (type === 'awards' && owner === null && t.teachers.includes(teacher)),
@@ -175,6 +176,7 @@ export function collectionRoutes(app: App, s: Store, read: Recognize) {
               id: r.id,
               kind: r.kind,
               name: r.name,
+              teamDeleted: r.team === null,
               people: r.people.map((id) => ({ id, name: r.aliases[id] || names.get(id)! })),
             },
       ),

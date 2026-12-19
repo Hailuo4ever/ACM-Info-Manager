@@ -12,6 +12,7 @@ export function participant(r: Registration, people: NamedPerson[]): PublicRegis
     kind: r.kind,
     id: r.id,
     name: r.name,
+    teamDeleted: r.team === null,
     people: r.people.map((id) => ({ id, name: r.aliases[id] || people.find((p) => p.id === id)!.name })),
   }
 }
@@ -26,7 +27,9 @@ export function ownerOptions(
     registration.kind === 'individual'
       ? [{ value: registration.member, label: registration.name }]
       : [
-          { value: wholeTeam, label: award ? `团队证书 · ${registration.name}` : '全队公共' },
+          ...(registration.teamDeleted
+            ? []
+            : [{ value: wholeTeam, label: award ? `团队证书 · ${registration.name}` : '全队公共' }]),
           ...registration.people.map((p) => ({
             value: p.id,
             label: p.name + (p.id === submitter ? '（本人）' : ''),

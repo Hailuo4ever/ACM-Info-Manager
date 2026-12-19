@@ -1,11 +1,20 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Button, Card, Drawer, Empty, Form, Input, Popconfirm, Select, Space } from 'antd'
+import { Alert, Button, Card, Drawer, Empty, Form, Input, Modal, Select, Space, message } from 'antd'
+import { useMutation } from '@tanstack/react-query'
 import { PlusOutlined, SearchOutlined } from '@ant-design/icons'
-import type { RosterPerson, Team, TeamDirectory, TeamImpact, TeamParticipation } from '@club/shared'
+import type {
+  RosterPerson,
+  Team,
+  TeamDeletion,
+  TeamDirectory,
+  TeamImpact,
+  TeamParticipation,
+} from '@club/shared'
 import { AdminData, Editor, Heading, Listing } from './admin-ui'
 import { Field } from './ui'
-import { api, post, perform } from './api'
+import { api, client, post, report } from './api'
+import { size } from './Storage'
 
 function personOptions(people: RosterPerson[]) {
   const names = Map.groupBy(people, (p) => p.name)
@@ -131,7 +140,7 @@ function EditTeam({ team, people }: { team: TeamDirectory['teams'][number]; peop
   return (
     <Editor<Pick<Team, 'name' | 'aliases' | 'people'> & { reason?: string }>
       title={enrolled ? '更正队伍' : '编辑队伍'}
-      trigger={team.count ? '更正' : '编辑'}
+      trigger={team.count ? '更正队伍' : '编辑队伍'}
       initial={prior}
       onOpen={async () => prepare(await api<TeamPreview>(route))}
       onSave={(values) =>
@@ -180,6 +189,74 @@ function EditTeam({ team, people }: { team: TeamDirectory['teams'][number]; peop
     </Editor>
   )
 }
+function DeleteTeam({ team, members }: { team: Team; members: string }) {
+  const route = `admin/teams/${team.id}/delete`
+  const preview = useMutation({
+    mutationFn: async () => {
+      const plan = await api<TeamDeletion>(route)
+      if (plan.version !== team.version) {
+        await client.invalidateQueries({ queryKey: ['admin', 'teams'] })
+        throw Error('队伍已变更，请核对队员后重新操作')
+      }
+      return plan
+    },
+    onError: report,
+  })
+  const remove = useMutation({
+    mutationFn: (token: string) => post<{ pending: number }>(route, { token }),
+    onSuccess: ({ pending }) => {
+      if (pending) message.warning(`队伍已删除，${pending} 个占用中的文件将在服务重启时继续清理`)
+      else message.success('队伍已删除')
+    },
+    onError: report,
+    onSettled: () => preview.reset(),
+  })
+  const plan = preview.data
+  return (
+    <>
+      <Button
+        danger
+        aria-label="删除"
+        loading={preview.isPending && { delay: 200 }}
+        disabled={preview.isPending}
+        onClick={() => preview.mutate()}
+      >
+        删除
+      </Button>
+      {plan && (
+        <Modal
+          open
+          title={`删除队伍「${plan.name}」？`}
+          okText="确认删除"
+          cancelText="取消"
+          okButtonProps={{ danger: true }}
+          cancelButtonProps={{ autoFocus: true }}
+          confirmLoading={remove.isPending}
+          onCancel={() => {
+            if (!remove.isPending) preview.reset()
+          }}
+          onOk={() => remove.mutate(plan.token)}
+        >
+          <p>队员　{members}</p>
+          {plan.submissions ? (
+            <p>
+              将删除这支队伍及其在 {plan.registrations} 场比赛中归属「全队」的 {plan.submissions}{' '}
+              组材料和审核记录，共{' '}
+              <strong>
+                {plan.files} 个文件（{size(plan.bytes)}）
+              </strong>
+              。{!!plan.receipts && `仅含这些材料的 ${plan.receipts} 张回执将失效。`}
+            </p>
+          ) : (
+            <p>这支队伍没有归属「全队」的材料，仅删除队伍。</p>
+          )}
+          <p>保留历史参赛名单、队员和指导老师的个人档案、个人材料及对应回执。</p>
+          <Alert type="warning" showIcon message="删除后无法撤销。" />
+        </Modal>
+      )}
+    </>
+  )
+}
 export function matchesTeam(query: string, name: string, members: RosterPerson[]) {
   const text = [name, ...members.flatMap((p) => [p.name, p.number])].join(' ').toLowerCase()
   return query
@@ -198,18 +275,8 @@ function TeamList({ teams, people }: TeamDirectory) {
   function actions(t: TeamDirectory['teams'][number]) {
     return (
       <Space wrap>
-        <EditTeam team={t} people={people} />
+        <DeleteTeam team={t} members={names(t)} />
         <CreateTeam source={t} people={people} />
-        <Popconfirm
-          title={`删除队伍「${t.name}」？`}
-          description={t.count ? `保留 ${t.count} 场比赛的参赛名单和提交材料。` : undefined}
-          okText="删除"
-          cancelText="取消"
-          okButtonProps={{ danger: true }}
-          onConfirm={() => perform(() => post(`admin/teams/${t.id}/delete`, { version: t.version }))}
-        >
-          <Button danger>删除</Button>
-        </Popconfirm>
       </Space>
     )
   }
@@ -264,7 +331,13 @@ function TeamList({ teams, people }: TeamDirectory) {
         )}
       </Card>
       {chosen && (
-        <Drawer open title={chosen.name + ' · 参赛记录'} onClose={() => select(undefined)} width={540}>
+        <Drawer
+          open
+          title={chosen.name + ' · 参赛记录'}
+          extra={<EditTeam team={chosen} people={people} />}
+          onClose={() => select(undefined)}
+          width={540}
+        >
           <AdminData<TeamParticipation[]> path={`teams/${chosen.id}/history`}>
             {(history) =>
               history.length ? (

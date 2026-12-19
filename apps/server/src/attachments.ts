@@ -94,9 +94,10 @@ export async function upload(s: Store, req: FastifyRequest, scope: string, sourc
     .parse(req.query)
   const file = required(await req.file()),
     content = await file.toBuffer()
-  // An administrator may delete the contest while multipart data is arriving.
+  // The contest or the last submission on a receipt may disappear during upload.
   const contest = document ? source : undefined
   checkContest(s, source)
+  if (scope.startsWith('r/')) authorize(s, req, scope.slice(2))
   const filename = file.filename.trim()
   const formats: [string, string, RegExp][] = [
     ['255044462d', 'application/pdf', /\.pdf$/i],

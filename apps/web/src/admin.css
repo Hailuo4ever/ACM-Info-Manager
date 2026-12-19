@@ -967,25 +967,64 @@
   gap: 22px;
   align-items: start;
 }
+.directory-card {
+  border: 1px solid var(--copy);
+  overflow-wrap: anywhere;
+}
+.directory-card header,
+.directory-card h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.directory-card header {
+  justify-content: space-between;
+  background: var(--tint);
+  padding: 12px 16px;
+}
+.directory-card h2 {
+  margin: 0;
+  min-width: 0;
+}
+.directory-card .ant-tag {
+  margin-inline-end: 0;
+}
+.directory-card .ant-btn-default {
+  padding-inline: 10px;
+}
+.directory-card .ant-btn-link {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  padding: 0;
+  font-size: 18px;
+  text-align: left;
+}
+.directory-card dl {
+  border-top: 1px solid var(--line);
+  margin: 0;
+  padding: 12px 16px;
+  display: grid;
+  gap: 6px;
+}
+.directory-card dl > div {
+  display: grid;
+  grid-template-columns: 3em minmax(0, 1fr);
+}
+.directory-card dt {
+  color: var(--muted);
+}
+.directory-card dd {
+  margin: 0;
+}
 .review-people,
-.review-summary > div,
-.directory-summary {
+.review-summary > div {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
   overflow-wrap: anywhere;
-}
-.directory-summary .ant-btn-link {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  height: auto;
-  padding: 0;
-  font-size: 16px;
-  text-align: left;
-}
-.directory-summary small {
-  font-size: 13px;
 }
 .review-people {
   padding-bottom: 14px;
