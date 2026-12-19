@@ -8,16 +8,30 @@ const isPdf = (file: Attachment) => /\.pdf$/i.test(file.name)
 
 type FileProps = { file: Attachment; admin?: boolean; batch?: string }
 
-export function FileViewer({ file, admin, batch }: FileProps) {
+export function FileViewer({ file, admin, batch, zoom }: FileProps & { zoom?: number }) {
   if (file.deleted) return <p className="muted">原件已清理</p>
   const url = `/api/${admin ? 'admin' : 'public'}/files/${file.id}${batch ? '?batch=' + batch : ''}`
-  if (!isPdf(file)) return <Image src={url} alt={file.name} />
-  if (navigator.pdfViewerEnabled && !window.matchMedia('(pointer: coarse)').matches) {
+  if (!isPdf(file))
+    return zoom === undefined ? (
+      <Image src={url} alt={file.name} />
+    ) : (
+      <Image
+        alt={file.name}
+        src={url}
+        width={`${zoom * 100}%`}
+        preview={{
+          mask: false,
+          getContainer: () =>
+            document.fullscreenElement instanceof HTMLElement ? document.fullscreenElement : document.body,
+        }}
+      />
+    )
+  if (zoom === undefined && navigator.pdfViewerEnabled && !window.matchMedia('(pointer: coarse)').matches) {
     return <iframe key={url} title="PDF 原件" src={`${url}#navpanes=0`} />
   }
   return (
     <Suspense fallback={<Spin />}>
-      <PdfPreview key={url} url={url} name={file.name} />
+      <PdfPreview key={url} url={url} name={file.name} zoom={zoom} />
     </Suspense>
   )
 }

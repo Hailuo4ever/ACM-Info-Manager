@@ -13,10 +13,10 @@ import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 GlobalWorkerOptions.workerSrc = workerUrl
 const assets = import.meta.env.DEV ? '/node_modules/pdfjs-dist/' : '/pdfjs/'
 
-export default function PdfPreview({ url, name }: { url: string; name: string }) {
+export default function PdfPreview({ url, name, zoom }: { url: string; name: string; zoom?: number }) {
   const [pdf, setPdf] = useState<PDFDocumentProxy>()
   const [page, setPage] = useState(1)
-  const [zoom, setZoom] = useState(1)
+  const [localZoom, setZoom] = useState(1)
   const [rendered, setRendered] = useState(0)
   const [failed, setFailed] = useState(false)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -71,7 +71,7 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
     )
   return (
     <div className="pdf-preview" title="PDF 原件">
-      {pdf && (
+      {pdf && (pdf.numPages > 1 || zoom === undefined) && (
         <div className="pdf-controls">
           {pdf.numPages > 1 && (
             <>
@@ -92,18 +92,22 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
               />
             </>
           )}
-          <Button
-            aria-label="缩小"
-            icon={<ZoomOutOutlined />}
-            disabled={zoom === 1}
-            onClick={() => setZoom(zoom - 0.5)}
-          />
-          <Button
-            aria-label="放大"
-            icon={<ZoomInOutlined />}
-            disabled={zoom === 4}
-            onClick={() => setZoom(zoom + 0.5)}
-          />
+          {zoom === undefined && (
+            <>
+              <Button
+                aria-label="缩小"
+                icon={<ZoomOutOutlined />}
+                disabled={localZoom === 1}
+                onClick={() => setZoom(localZoom - 0.5)}
+              />
+              <Button
+                aria-label="放大"
+                icon={<ZoomInOutlined />}
+                disabled={localZoom === 4}
+                onClick={() => setZoom(localZoom + 0.5)}
+              />
+            </>
+          )}
         </div>
       )}
       {rendered !== page && <Spin />}
@@ -112,7 +116,7 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
           ref={canvas}
           hidden={rendered !== page}
           aria-label={`${name} 第 ${page} 页`}
-          style={{ width: `${zoom * 100}%` }}
+          style={{ width: `${(zoom ?? localZoom) * 100}%` }}
         />
       </div>
     </div>

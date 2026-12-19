@@ -1,13 +1,12 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Button, Checkbox, Empty, Form, Select, Popconfirm } from 'antd'
+import { Button, Checkbox, Empty, Form, Input, Pagination, Select, Popconfirm } from 'antd'
 import {
-  CheckCircleFilled,
-  ClockCircleOutlined,
+  ArrowRightOutlined,
   DeleteOutlined,
-  FileTextOutlined,
-  MinusCircleOutlined,
+  EditOutlined,
   PlusOutlined,
-  TrophyOutlined,
+  SearchOutlined,
 } from '@ant-design/icons'
 import {
   memberIds,
@@ -17,7 +16,7 @@ import {
   type Registration,
   type Team,
 } from '@club/shared'
-import { Editor, Listing } from './admin-ui'
+import { Editor } from './admin-ui'
 import { Field, named, options, State } from './ui'
 import { perform, post } from './api'
 import { RosterFields, TeacherField, MemberAliases, matchesTeam } from './Teams'
@@ -133,6 +132,7 @@ function EditRegistration({ c, row, lineup, hasRecords }: RegistrationProps & { 
   return (
     <Editor
       title="编辑参赛信息"
+      button={{ type: 'text', size: 'small', icon: <EditOutlined aria-hidden />, iconPosition: 'end' }}
       initial={row}
       onSave={({ replacement, ...values }) => {
         if (!replacement || row.kind === 'individual') return post(route, values)
@@ -194,16 +194,25 @@ function EditRegistration({ c, row, lineup, hasRecords }: RegistrationProps & { 
     </Editor>
   )
 }
-function RegistrationActions({ c, row, lineup }: RegistrationProps) {
-  const hasRecords =
-    lineup.receiptRegistrations.includes(row.id) || lineup.items.some((i) => i.registration === row.id)
-  const { submitted } = progress(row, lineup.items)
-  const names = new Map(lineup.people.map((p) => [p.id, p.name]))
+function RegistrationActions({
+  c,
+  row,
+  lineup,
+  summary,
+  hasRecords,
+  names,
+}: RegistrationProps & {
+  summary: ReturnType<typeof progress>
+  hasRecords: boolean
+  names: Map<string, string>
+}) {
+  const { submitted } = summary
   return (
-    <div className="team-actions">
+    <div className="lineup-actions">
       <EditRegistration c={c} row={row} lineup={lineup} hasRecords={hasRecords} />
       <Editor
         title="收集进度"
+        button={{ type: 'text', size: 'small' }}
         initial={{ ...row, exempt: !!row.waived.length }}
         onSave={(v) =>
           post(endpoint(c) + '/progress', {
@@ -213,19 +222,37 @@ function RegistrationActions({ c, row, lineup }: RegistrationProps) {
           })
         }
       >
+        <h3>{row.name}</h3>
         {row.kind === 'individual' ? (
           <Form.Item name="exempt" valuePropName="checked">
             <Checkbox disabled={!!submitted.length}>无需交票</Checkbox>
           </Form.Item>
         ) : (
-          <Field name="waived" label="无需交票">
-            <Select
-              mode="multiple"
-              options={row.people
-                .filter((id) => !submitted.includes(id))
-                .map((id) => ({ value: id, label: row.aliases[id] || names.get(id) }))}
-            />
-          </Field>
+          <>
+            <div className="lineup-members">
+              {row.people.map((id) => (
+                <div key={id}>
+                  {row.aliases[id] || names.get(id)}
+                  <State
+                    value={
+                      submitted.includes(id) ? '已交票' : summary.waived.includes(id) ? '无需交票' : '未交票'
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+            <Field name="waived" label="无需交票">
+              <Select
+                mode="multiple"
+                options={row.people
+                  .filter((id) => !submitted.includes(id))
+                  .map((id) => ({ value: id, label: row.aliases[id] || names.get(id) }))}
+              />
+            </Field>
+            <p>
+              团队证书 {summary.group} 份　个人证书 {summary.individual} 份　待核对 {summary.pending} 份
+            </p>
+          </>
         )}
         <Field name="progress" label="证书收集进度">
           <Select options={options(['收集中', '已收齐', '无需提交'])} />
@@ -239,6 +266,7 @@ function RegistrationActions({ c, row, lineup }: RegistrationProps) {
           <Button
             type="text"
             danger
+            size="small"
             aria-label="移出参赛名单"
             title="移出参赛名单"
             icon={<DeleteOutlined />}
@@ -249,195 +277,167 @@ function RegistrationActions({ c, row, lineup }: RegistrationProps) {
   )
 }
 
-type Individual = Extract<Registration, { kind: 'individual' }>
-function IndividualList({ c, lineup, rows }: { c: Contest; lineup: LineupData; rows: Individual[] }) {
-  const people = new Map(lineup.people.map((p) => [p.id, p]))
-  const list = rows.map((row) => {
-    const member = people.get(row.member)!
-    const summary = progress(row, lineup.items)
-    const expense = summary.submitted.length ? '已交票' : summary.waived.length ? '无需交票' : '未交票'
-    const awards = [`${summary.individual} 份`, summary.pending && `${summary.pending} 份待核对`]
-      .filter(Boolean)
-      .join(' · ')
-    const teachers = row.teachers.map((id) => people.get(id)?.name).join('、')
-    return { id: row.id, row, member, teachers, expense, awards }
-  })
-  return (
-    <Listing
-      rows={list}
-      columns={[
-        {
-          title: '参赛人',
-          render: (_, v) => (
-            <>
-              <h3>{v.row.name}</h3>
-              {v.row.alias && <small>{v.member.name}</small>}
-            </>
-          ),
-        },
-        { title: '学号', render: (_, v) => v.member.number || '—' },
-        { title: '指导老师', render: (_, v) => v.teachers || '—' },
-        { title: '报销材料', render: (_, v) => <State value={v.expense} /> },
-        {
-          title: '获奖证书',
-          render: (_, v) => (
-            <>
-              <State value={v.row.progress} />
-              <small>{v.awards}</small>
-            </>
-          ),
-        },
-        {
-          title: '操作',
-          fixed: 'right',
-          render: (_, v) => <RegistrationActions c={c} lineup={lineup} row={v.row} />,
-        },
-      ]}
-      card={({ row, member, teachers, expense, awards }) => (
-        <>
-          <h3>{row.name}</h3>
-          <small>
-            {[row.alias && member.name, member.number, teachers && '指导老师 ' + teachers]
-              .filter(Boolean)
-              .join(' · ')}
-          </small>
-          <p>
-            报销材料　
-            <State value={expense} />
-          </p>
-          <p>
-            获奖证书　
-            <State value={row.progress} />　{awards}
-          </p>
-          <RegistrationActions c={c} row={row} lineup={lineup} />
-        </>
-      )}
-    />
-  )
-}
-function TeamCard({
-  c,
-  row,
-  lineup,
-  names,
-}: {
-  c: Contest
-  row: Extract<Registration, { kind: 'team' }>
-  lineup: LineupData
-  names: Map<string, string>
-}) {
-  const summary = progress(row, lineup.items)
-  const members = row.people.map((id) => ({ id, name: row.aliases[id] || names.get(id)! }))
-  return (
-    <article className="team-card">
-      <header>
-        <div className="team-title">
-          <h2>{row.name}</h2>
-          <div className="team-coaches">
-            <span className="muted">指导老师</span>
-            {row.teachers.length ? row.teachers.map((id) => <span key={id}>{names.get(id)}</span>) : '—'}
-          </div>
-        </div>
-        <RegistrationActions c={c} row={row} lineup={lineup} />
-      </header>
-      <div className="team-progress">
-        <section>
-          <h3>
-            <FileTextOutlined aria-hidden />
-            队员交票
-          </h3>
-          <ul className="team-members">
-            {members.map(({ id, name }) => (
-              <li key={id}>
-                <strong>{name}</strong>
-                {summary.submitted.includes(id) ? (
-                  <span className="submitted">
-                    <CheckCircleFilled aria-hidden />
-                    已交票
-                  </span>
-                ) : summary.waived.includes(id) ? (
-                  <span className="muted">
-                    <MinusCircleOutlined aria-hidden />
-                    无需交票
-                  </span>
-                ) : (
-                  <span className="danger">
-                    <ClockCircleOutlined aria-hidden />
-                    未交票
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-        <section>
-          <h3>
-            <TrophyOutlined aria-hidden />
-            获奖证书
-            <State value={row.progress} />
-          </h3>
-          <dl className="award-counts">
-            <div>
-              <dt>团队证书</dt>
-              <dd>
-                {summary.group}
-                <span>份</span>
-              </dd>
-            </div>
-            <div>
-              <dt>个人证书</dt>
-              <dd>
-                {summary.individual}
-                <span>份</span>
-              </dd>
-            </div>
-            <div>
-              <dt>待核对</dt>
-              <dd>
-                {summary.pending}
-                <span>份</span>
-              </dd>
-            </div>
-          </dl>
-        </section>
-      </div>
-    </article>
-  )
-}
+const pageSize = 15
 
 export function Lineup({ c, lineup }: { c: Contest; lineup: LineupData }) {
-  const { people, registrations, sources } = lineup
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<string>()
+  const [page, setPage] = useState(1)
+  const { people, registrations, sources, items, receiptRegistrations } = lineup
   const names = new Map(people.map((p) => [p.id, p.name]))
+  const numbers = new Map(people.map((p) => [p.id, p.number]))
+  const byRegistration = Map.groupBy(items, (item) => item.registration)
+  const receipts = new Set(receiptRegistrations)
+  const keywords = query.toLowerCase().trim().split(/\s+/)
+  const rows = registrations.flatMap((row) => {
+    const ids = memberIds(row)
+    const teachers = row.teachers.map((id) => names.get(id)).join('、')
+    const members = ids.map((id) => (row.kind === 'team' ? row.aliases[id] || names.get(id) : names.get(id)))
+    const text = [row.name, teachers, ...members, ...ids.flatMap((id) => [names.get(id), numbers.get(id)])]
+      .join(' ')
+      .toLowerCase()
+    if (!keywords.every((word) => text.includes(word))) return []
+    const entries = byRegistration.get(row.id) || []
+    const summary = progress(row, entries)
+    if (filter === '报销未齐' && !summary.missing.length) return []
+    if (
+      filter === '证书待核对' &&
+      !entries.some((v) => v.type === 'awards' && !v.teacher && v.status === '待核对')
+    )
+      return []
+    if (filter === '未设指导老师' && row.teachers.length) return []
+    const count = summary.group + summary.individual
+    const award = entries.some((v) => v.type === 'awards' && !v.teacher && v.status === '需补件')
+      ? '需补件'
+      : summary.pending
+        ? '待核对'
+        : count
+          ? '已确认'
+          : row.progress
+    const hasRecords = receipts.has(row.id) || entries.length > 0
+    return [{ row, members, teachers, summary, count, award, hasRecords }]
+  })
+  const current = Math.min(page, Math.max(1, Math.ceil(rows.length / pageSize)))
+  const visible = rows.slice((current - 1) * pageSize, current * pageSize)
+  const searchLabel = c.solo ? '姓名、学号或指导老师' : '队名、队员或指导老师'
   return (
-    <div className="stack">
-      <div className="lineup-tools">
-        <AddRegistrations c={c} lineup={lineup} />
-        {!!sources.length && (
-          <Editor<{ from: string }>
-            title="复制历史阵容"
-            onSave={({ from }) => post(endpoint(c) + '/registrations', { from })}
-          >
-            <Field label="来源比赛" name="from" need>
-              <Select options={named(sources)} />
-            </Field>
-          </Editor>
-        )}
-        <div>
-          {c.solo ? <Link to="/members">管理社员</Link> : <Link to="/teams">管理队伍</Link>}
-          <Link to="/teachers">管理老师</Link>
+    <section className="lineup">
+      <div className="lineup-toolbar">
+        <Input
+          prefix={<SearchOutlined aria-hidden />}
+          allowClear
+          aria-label={searchLabel}
+          placeholder={searchLabel}
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value)
+            setPage(1)
+          }}
+        />
+        <Select
+          allowClear
+          aria-label="筛选参赛名单"
+          placeholder={c.solo ? '全部参赛人' : '全部队伍'}
+          value={filter}
+          options={options(['报销未齐', '证书待核对', '未设指导老师'])}
+          onChange={(value) => {
+            setFilter(value)
+            setPage(1)
+          }}
+        />
+        <div className="lineup-tools">
+          <Link to={c.solo ? '/members' : '/teams'}>
+            {c.solo ? '前往社员管理' : '前往队伍管理'} <ArrowRightOutlined />
+          </Link>
+          <Link to="/teachers">
+            管理老师 <ArrowRightOutlined />
+          </Link>
+          {!!sources.length && (
+            <Editor<{ from: string }>
+              title="复制历史阵容"
+              onSave={({ from }) => post(endpoint(c) + '/registrations', { from })}
+            >
+              <Field label="来源比赛" name="from" need>
+                <Select options={named(sources)} />
+              </Field>
+            </Editor>
+          )}
+          <AddRegistrations c={c} lineup={lineup} />
         </div>
       </div>
-      {!registrations.length && (
+      {!registrations.length ? (
         <Empty description={c.solo ? '从社员档案选择参赛人' : '从队伍管理中选择参赛队伍'} />
+      ) : !rows.length ? (
+        <p className="no-matches">没有符合条件的参赛记录</p>
+      ) : (
+        <table className="lineup-table" aria-label="参赛名单">
+          <thead>
+            <tr>
+              <th>{c.solo ? '参赛人' : '参赛队伍'}</th>
+              <th>{c.solo ? '学号' : '参赛阵容'}</th>
+              <th>指导老师</th>
+              <th>{c.solo ? '报销材料' : '报销已处理'}</th>
+              <th>证书</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visible.map(({ row, members, teachers, summary, count, award, hasRecords }) => (
+              <tr key={row.id} className={c.solo ? undefined : 'team-card'}>
+                <th scope="row">
+                  <h3>{row.name}</h3>
+                  {row.kind === 'individual' && row.alias && <small>{members[0]}</small>}
+                </th>
+                <td data-label={c.solo ? '学号' : '参赛阵容'}>
+                  {row.kind === 'individual' ? numbers.get(row.member) || '—' : members.join('　')}
+                </td>
+                <td data-label="指导老师">{teachers || '—'}</td>
+                <td data-label={c.solo ? '报销材料' : '报销已处理'}>
+                  {row.kind === 'team' ? (
+                    <span>
+                      {row.people.length - summary.missing.length} / {row.people.length} 人
+                    </span>
+                  ) : (
+                    <State
+                      value={
+                        summary.submitted.length ? '已交票' : summary.waived.length ? '无需交票' : '未交票'
+                      }
+                    />
+                  )}
+                </td>
+                <td data-label="证书">
+                  <State value={award} />
+                  {count > 0 && (
+                    <small>
+                      {count} 份 · {row.progress}
+                    </small>
+                  )}
+                </td>
+                <td>
+                  <RegistrationActions
+                    c={c}
+                    row={row}
+                    lineup={lineup}
+                    summary={summary}
+                    hasRecords={hasRecords}
+                    names={names}
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
-      {c.solo && registrations.length > 0 && (
-        <IndividualList c={c} lineup={lineup} rows={registrations.filter((r) => r.kind === 'individual')} />
-      )}
-      {registrations
-        .filter((r) => r.kind === 'team')
-        .map((row) => (
-          <TeamCard key={row.id} c={c} row={row} lineup={lineup} names={names} />
-        ))}
-    </div>
+      <Pagination
+        hideOnSinglePage
+        align="end"
+        current={current}
+        pageSize={pageSize}
+        total={rows.length}
+        showSizeChanger={false}
+        responsive
+        onChange={setPage}
+      />
+    </section>
   )
 }

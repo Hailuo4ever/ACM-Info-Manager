@@ -1,8 +1,8 @@
-import { useState } from 'react'
-import { Link } from 'react-router-dom'
-import { Alert, Button, Card, Drawer, Empty, Form, Input, Modal, Select, Space, message } from 'antd'
+import { useEffect, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { Alert, Button, Drawer, Empty, Form, Input, Modal, Select, Space, message } from 'antd'
 import { useMutation } from '@tanstack/react-query'
-import { PlusOutlined, SearchOutlined } from '@ant-design/icons'
+import { CopyOutlined, PlusOutlined, RightOutlined, SearchOutlined, TeamOutlined } from '@ant-design/icons'
 import type {
   RosterPerson,
   Team,
@@ -11,7 +11,8 @@ import type {
   TeamImpact,
   TeamParticipation,
 } from '@club/shared'
-import { AdminData, Editor, Heading, Listing } from './admin-ui'
+import { AdminData, Editor, Heading } from './admin-ui'
+import { ArchiveTabs, HistoryTable, HistoryTabs, useArchiveSelection } from './Directory'
 import { Field } from './ui'
 import { api, client, post, report } from './api'
 import { size } from './Storage'
@@ -115,13 +116,26 @@ export function RosterFields({
     </>
   )
 }
-function CreateTeam({ source, people }: { source?: Team; people: RosterPerson[] }) {
+function CreateTeam({
+  source,
+  people,
+  defaultOpen,
+}: {
+  source?: Team
+  people: RosterPerson[]
+  defaultOpen?: boolean
+}) {
   const active = source?.people.filter((id) => people.some((p) => p.id === id && !p.inactive))
   return (
     <Editor<Team>
+      defaultOpen={defaultOpen}
       title={source ? '复制新建' : '新建队伍'}
       initial={source && { name: source.name, people: active, aliases: source.aliases }}
-      button={source ? {} : { type: 'primary', icon: <PlusOutlined aria-hidden /> }}
+      button={
+        source
+          ? { icon: <CopyOutlined aria-hidden /> }
+          : { type: 'primary', icon: <PlusOutlined aria-hidden /> }
+      }
       onSave={(values) => post('admin/teams', values)}
     >
       {source && active!.length < source.people.length && <p className="muted">复制时已跳过退役社员。</p>}
@@ -216,6 +230,8 @@ function DeleteTeam({ team, members }: { team: Team; members: string }) {
     <>
       <Button
         danger
+        type="text"
+        size="small"
         aria-label="删除"
         loading={preview.isPending && { delay: 200 }}
         disabled={preview.isPending}
@@ -265,101 +281,142 @@ export function matchesTeam(query: string, name: string, members: RosterPerson[]
     .split(/\s+/)
     .every((word) => text.includes(word))
 }
+function TeamHistory({ history }: { history: TeamParticipation[] }) {
+  return (
+    <HistoryTabs>
+      {(awards) => (
+        <HistoryTable
+          headers={['参赛时间', '比赛', '指导老师', '获奖记录']}
+          empty={awards ? '暂无获奖记录' : '暂无参赛记录'}
+          rows={history
+            .filter((h) => !awards || h.awards.length)
+            .map((h) => ({
+              id: h.contest,
+              cells: [
+                h.start.replaceAll('-', '.') || '—',
+                <Link to={`/contests/${h.contest}?tab=registrations`}>{h.contestName}</Link>,
+                h.teachers.join('、') || '—',
+                h.awards.join('、') || '—',
+              ],
+            }))}
+        />
+      )}
+    </HistoryTabs>
+  )
+}
+
 function TeamList({ teams, people }: TeamDirectory) {
+  const [params, setParams] = useSearchParams()
+  const create = params.get('create') === '1'
+  useEffect(() => {
+    if (create) setParams({}, { replace: true })
+  }, [create, setParams])
   const [query, search] = useState('')
-  const [selected, select] = useState<string>()
   const directory = new Map(people.map((p) => [p.id, p]))
-  const chosen = teams.find((t) => t.id === selected)
   const members = (t: Team) => t.people.map((id) => directory.get(id)!)
   const rows = teams.filter((t) => matchesTeam(query, t.name, members(t)))
-  function actions(t: TeamDirectory['teams'][number]) {
-    return (
-      <Space wrap>
-        <DeleteTeam team={t} members={names(t)} />
-        <CreateTeam source={t} people={people} />
-      </Space>
-    )
-  }
-  const link = (t: Team) => (
-    <Button type="link" onClick={() => select(t.id)}>
-      {t.name}
-    </Button>
-  )
+  const { selected: chosen, select, drawer, close } = useArchiveSelection(rows, () => search(''))
   const names = (t: Team) =>
     members(t)
       .map((p) => p.name + (p.inactive ? '（退役）' : ''))
       .join('、')
+  const history = (team: Team) => (
+    <AdminData<TeamParticipation[]> path={`teams/${team.id}/history`}>
+      {(rows) => <TeamHistory history={rows} />}
+    </AdminData>
+  )
   return (
-    <>
+    <section className="archive">
       <Heading title="队伍管理">
-        <CreateTeam people={people} />
+        <Link className="archive-manage" to="/members">
+          <TeamOutlined /> 管理社员
+        </Link>
+        <CreateTeam people={people} defaultOpen={create} />
       </Heading>
-      <Card>
-        <Space wrap className="filters">
-          <Input
-            placeholder="队名、姓名或学号"
-            aria-label="搜索队伍"
-            prefix={<SearchOutlined />}
-            value={query}
-            allowClear
-            onChange={(e) => search(e.target.value)}
-          />
-          <Link to="/members">管理社员</Link>共 {rows.length} 支队伍
-        </Space>
-        {!teams.length ? (
-          <Empty description="从社员档案选择队员，创建可报名多场比赛的队伍" />
-        ) : (
-          <Listing
-            rows={rows}
-            emptyText="没有符合条件的队伍"
-            columns={[
-              { title: '队伍名称', render: (_, t) => link(t) },
-              { title: '队员', render: (_, t) => names(t) },
-              { title: '参赛次数', dataIndex: 'count' },
-              { title: '操作', fixed: 'right', render: (_, t) => actions(t) },
-            ]}
-            card={(t) => (
-              <div className="stack">
-                <div>
-                  {link(t)} <small>参赛 {t.count} 次</small>
-                </div>
-                <span>{names(t)}</span>
-                {actions(t)}
+      <div className="archive-filters">
+        <ArchiveTabs />
+        <Input
+          placeholder="队名、姓名或学号"
+          aria-label="搜索队伍"
+          prefix={<SearchOutlined />}
+          value={query}
+          allowClear
+          onChange={(e) => search(e.target.value)}
+        />
+        <b>共 {rows.length} 支队伍</b>
+      </div>
+      {!chosen ? (
+        <Empty
+          description={teams.length ? '没有符合条件的队伍' : '从社员档案选择队员，创建可报名多场比赛的队伍'}
+        />
+      ) : (
+        <div className="archive-split">
+          <div className="archive-list">
+            <table aria-label="队伍名单">
+              <tbody>
+                {rows.map((team) => (
+                  <tr key={team.id} className={`archive-row ${team.id === chosen.id ? 'is-selected' : ''}`}>
+                    <td>
+                      <button aria-label={team.name} title="查看队伍详情" onClick={() => select(team, true)}>
+                        <span className="archive-tile">{Array.from(team.name)[0]}</span>
+                        <span>
+                          <b>{team.name}</b>
+                          <small>{names(team)}</small>
+                        </span>
+                      </button>
+                    </td>
+                    <td>
+                      <span className="status inactive">参赛 {team.count} 次</span>
+                      <DeleteTeam team={team} members={names(team)} />
+                    </td>
+                    <td>
+                      <button
+                        aria-label={`查看${team.name}参赛记录`}
+                        aria-pressed={chosen.id === team.id}
+                        title="查看参赛记录"
+                        onClick={() => select(team)}
+                      >
+                        <RightOutlined />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <section className="archive-info" key={chosen.id}>
+            <header>
+              <h2>
+                {chosen.name} <span className="status inactive">固定阵容</span>
+              </h2>
+              {!drawer && <CreateTeam source={chosen} people={people} />}
+            </header>
+            <Space wrap>
+              {members(chosen).map((member) => (
+                <Link key={member.id} to={`/members?id=${member.id}`}>
+                  {member.name}
+                  {member.inactive && '（退役）'}
+                </Link>
+              ))}
+            </Space>
+            {history(chosen)}
+          </section>
+          {drawer && (
+            <Drawer open title={chosen.name} onClose={close} width={610}>
+              <div className="archive-info archive-details">
+                <Space wrap>
+                  <EditTeam team={chosen} people={people} />
+                  <CreateTeam source={chosen} people={people} />
+                </Space>
+                <div>参赛成员　{names(chosen)}</div>
+                {history(chosen)}
               </div>
-            )}
-          />
-        )}
-      </Card>
-      {chosen && (
-        <Drawer
-          open
-          title={chosen.name + ' · 参赛记录'}
-          extra={<EditTeam team={chosen} people={people} />}
-          onClose={() => select(undefined)}
-          width={540}
-        >
-          <AdminData<TeamParticipation[]> path={`teams/${chosen.id}/history`}>
-            {(history) =>
-              history.length ? (
-                <div className="stack">
-                  {history.map((h) => (
-                    <Card size="small" key={h.contest}>
-                      <Link to={`/contests/${h.contest}?tab=registrations`}>{h.contestName}</Link>
-                      {h.start && <p>{h.start}</p>}
-                      <p>参赛成员　{h.members.join('、')}</p>
-                      <p>指导老师　{h.teachers.join('、') || '—'}</p>
-                      <p>获奖记录　{h.awards.join('、') || '—'}</p>
-                    </Card>
-                  ))}
-                </div>
-              ) : (
-                <Empty description="暂无参赛记录" />
-              )
-            }
-          </AdminData>
-        </Drawer>
+            </Drawer>
+          )}
+        </div>
       )}
-    </>
+      <div className="archive-note">换人或换队名参赛时，请复制新建队伍。已有材料的报名会保留原阵容。</div>
+    </section>
   )
 }
 export function TeamsPage() {

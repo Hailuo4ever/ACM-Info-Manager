@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Button, Form, Modal, Popconfirm, Radio, Select, Space, Tag } from 'antd'
 import { tagColors, type ContestTag, type TagDetails } from '@club/shared'
-import { HolderOutlined } from '@ant-design/icons'
+import { HolderOutlined, TagsOutlined } from '@ant-design/icons'
 import {
   DndContext,
   KeyboardSensor,
@@ -211,7 +211,11 @@ export function ManageTags({
   const [open, setOpen] = useState(false)
   return (
     <>
-      <Button type={compact ? 'link' : 'default'} onClick={() => setOpen(true)}>
+      <Button
+        type={compact ? 'link' : 'default'}
+        icon={!compact && <TagsOutlined aria-hidden />}
+        onClick={() => setOpen(true)}
+      >
         管理分组
       </Button>
       <Modal open={open} title="比赛分组" destroyOnHidden footer={null} onCancel={() => setOpen(false)}>

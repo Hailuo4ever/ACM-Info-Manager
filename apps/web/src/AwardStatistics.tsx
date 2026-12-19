@@ -1,10 +1,25 @@
 import { useState } from 'react'
 import { Button, Dropdown, Input, Modal, Select, message } from 'antd'
-import { CopyOutlined, DownloadOutlined } from '@ant-design/icons'
+import { ArrowLeftOutlined, ArrowRightOutlined, CopyOutlined, DownloadOutlined } from '@ant-design/icons'
 import { Link, useSearchParams } from 'react-router-dom'
 import { awardColumns, type AwardReport } from '@club/shared'
 import { AdminData, Heading } from './admin-ui'
 import { named, options } from './ui'
+import './directory.css'
+
+const keyColumns = [
+  { index: 12, label: '年度' },
+  { index: 6, label: '级别' },
+  { index: 4, label: '竞赛名称' },
+  { index: 7, label: '获奖等级' },
+  { index: 2, label: '姓名' },
+  { index: 8, label: '指导老师' },
+  { index: 12, label: '时间' },
+]
+const allColumns = awardColumns.map((name, index) => ({
+  index,
+  label: ['项数序号', '人次序号'][index] ?? name,
+}))
 
 export function AwardStatistics() {
   const [params] = useSearchParams()
@@ -16,6 +31,8 @@ export function AwardStatistics() {
 }
 function StatisticsTable({ contests, years, levels, rows, count }: AwardReport) {
   const [params, setParams] = useSearchParams()
+  const [full, setFull] = useState(false)
+  const columns = full ? allColumns : keyColumns
   const [manual, setManual] = useState('')
   const year = params.get('year') || undefined
   const contest = params.get('contest') || undefined
@@ -52,13 +69,13 @@ function StatisticsTable({ contests, years, levels, rows, count }: AwardReport) 
     }
   }
   return (
-    <>
-      <div className="contest-path">
-        <Link to={contest ? `/contests/${contest}?tab=export` : '/contests'}>
-          ‹ {contest ? '汇总与导出' : '比赛管理'}
-        </Link>
-      </div>
+    <section className="statistics">
       <Heading title="获奖统计">
+        {contest && (
+          <Link to={`/contests/${contest}?tab=export`}>
+            <ArrowLeftOutlined /> 汇总与导出
+          </Link>
+        )}
         <Button
           href={`/api/admin/award-statistics?${params}`}
           disabled={!rows.length}
@@ -107,44 +124,68 @@ function StatisticsTable({ contests, years, levels, rows, count }: AwardReport) 
             options={named(contests)}
             onChange={(v) => filter('contest', v)}
           />
-          <span>
-            已确认学生奖项 <b>{count}</b> 项 · <b>{rows.length}</b> 人次
+          <span className="award-count">
+            已确认学生奖项 <b>{count}</b> 项 <b>{rows.length}</b> 人次
           </span>
         </div>
-        {missing.size > 0 && <p className="muted">部分记录待补充　{[...missing].join('、')}</p>}
+        {missing.size > 0 && <p className="archive-note">部分记录待补充　{[...missing].join('、')}</p>}
         {rows.length ? (
-          <div className="award-table" tabIndex={0}>
-            <table aria-label="学生获奖统计明细">
-              <thead>
-                <tr>
-                  {awardColumns.map((label, index) => (
-                    <th key={label} aria-label={label}>
-                      {['项数序号', '人次序号'][index] ?? label}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map(({ contest: contestId, registration, values }) => (
-                  <tr key={String(values[1])}>
-                    {values.map((value, i) => (
-                      <td key={i} className={!value && i > 0 && i < 13 ? 'missing' : undefined}>
-                        {i === 4 ? (
-                          <Link
-                            to={`/contests/${contestId}?tab=awards&status=已确认&registration=${registration}`}
-                          >
-                            {value}
-                          </Link>
-                        ) : (
-                          value
-                        )}
-                      </td>
+          <>
+            <div key={String(full)} className="award-table" tabIndex={0}>
+              <table aria-label="学生获奖统计明细">
+                <thead>
+                  <tr>
+                    {columns.map(({ label }) => (
+                      <th key={label}>{label}</th>
                     ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {rows.map(({ contest: contestId, registration, values }) => (
+                    <tr key={String(values[1])}>
+                      {columns.map(({ index, label }) => {
+                        const value = values[index]
+                        const missing = !value && index > 0 && index < 13
+                        const date = String(value).split('.')
+                        return (
+                          <td key={label} className={missing ? 'missing' : undefined}>
+                            {index === 4 ? (
+                              <Link
+                                to={`/contests/${contestId}?tab=awards&status=已确认&registration=${registration}`}
+                              >
+                                {value}
+                              </Link>
+                            ) : missing ? (
+                              '—'
+                            ) : !full && index === 12 ? (
+                              label === '年度' ? (
+                                date[0]
+                              ) : (
+                                date
+                                  .slice(1)
+                                  .map((s) => s.padStart(2, '0'))
+                                  .join('.')
+                              )
+                            ) : (
+                              value
+                            )}
+                          </td>
+                        )
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="award-view">
+              <span className="muted">
+                {full ? '已显示完整明细' : '已显示关键列'}　·　复制时保留全部 14 列
+              </span>
+              <Button type="text" onClick={() => setFull(!full)}>
+                {full ? '查看关键列' : '查看完整明细'} <ArrowRightOutlined aria-hidden />
+              </Button>
+            </div>
+          </>
         ) : (
           <p className="no-matches">当前范围内暂无已确认的学生奖项</p>
         )}
@@ -165,6 +206,6 @@ function StatisticsTable({ contests, years, levels, rows, count }: AwardReport) 
           value={manual}
         />
       </Modal>
-    </>
+    </section>
   )
 }

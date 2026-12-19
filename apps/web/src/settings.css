@@ -1,69 +1,34 @@
 .settings {
-  display: grid;
-  grid-template-columns: minmax(330px, 39%) minmax(0, 1fr);
+  padding: var(--space);
 }
 .settings-title,
-.my-account,
 .settings-heading,
+.my-account,
 .account-actions,
-.backup-status {
+.backup-status,
+.invoice-save {
   display: flex;
   align-items: center;
   gap: 12px;
 }
-.settings-title,
-.my-account {
-  min-height: 108px;
-  padding-inline: var(--space);
-  border-bottom: 1px solid var(--copy);
-}
 .settings-title {
   justify-content: space-between;
-  color: var(--paper);
-  background: var(--ink);
-  overflow: hidden;
+  flex-wrap: wrap;
+  margin-bottom: 26px;
 }
-.settings-sliders {
-  display: flex;
-  gap: clamp(26px, 3vw, 42px);
-  margin-right: 6%;
-  align-self: stretch;
-  transform: rotate(20deg) scaleY(1.6);
-}
-.settings-sliders i {
-  position: relative;
-  width: 2px;
-  background: var(--paper);
-}
-.settings-sliders i::before {
-  content: '';
-  position: absolute;
-  top: 48%;
-  left: 50%;
-  width: clamp(22px, 2.2vw, 32px);
-  aspect-ratio: 1;
-  background: var(--balloon-blue);
-  border: 2px solid var(--ink);
-  border-radius: 50%;
-  transform: translate(-50%, -50%) scaleY(0.625);
-}
-.settings-sliders i:nth-child(2)::before {
-  top: 65%;
-  background: var(--gold);
-}
-.settings-sliders i:last-child::before {
-  top: 35%;
-  background: var(--red);
+.settings-title h1 {
+  font-size: 28px;
 }
 .my-account {
-  padding-block: 16px;
+  min-width: 0;
+  flex-wrap: wrap;
 }
-.my-account > .anticon {
-  padding: 10px;
-  font-size: 22px;
-  border: 1px solid var(--copy);
+.account-role {
   background: var(--gold);
   color: var(--ink);
+  padding: 3px 10px;
+  font-weight: 650;
+  font-size: 13px;
 }
 .my-account strong,
 .account-name strong {
@@ -71,14 +36,32 @@
   font: 700 17px/1.35 var(--display);
   overflow-wrap: anywhere;
 }
-.my-account strong {
-  font-size: 21px;
-}
 .my-account .ant-btn {
-  margin-left: auto;
+  padding-inline: 0;
 }
 .settings small {
   font-size: 13px;
+}
+.settings-tabs.ant-tabs > .ant-tabs-nav {
+  margin-bottom: 24px;
+}
+.settings-tabs.ant-tabs > .ant-tabs-nav:before {
+  border: 0;
+}
+.settings-tabs .ant-tabs-tab {
+  padding: 0 15px;
+  height: 40px;
+  border: 1px solid var(--copy);
+  font-weight: 600;
+}
+.settings-tabs .ant-tabs-tab + .ant-tabs-tab {
+  border-left: 0;
+}
+.settings-tabs .ant-tabs-tab-active {
+  background: var(--copy);
+}
+.settings-tabs .ant-tabs-ink-bar {
+  display: none;
 }
 .settings-heading {
   min-height: 40px;
@@ -90,18 +73,14 @@
   margin: 0 auto 0 0;
   font-size: 22px;
 }
-.invoice-settings,
-.account-settings {
-  min-width: 0;
-  padding: var(--space);
-}
 .invoice-fields {
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
 }
 .invoice-fields label {
   display: grid;
-  gap: 7px;
+  gap: 9px;
   font-weight: 600;
 }
 .invoice-fields .ant-input {
@@ -109,17 +88,14 @@
   font-size: 16px;
   height: 44px;
 }
-.invoice-settings > :last-child {
-  margin: 14px 0 0;
+.invoice-save {
+  margin-top: 22px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
-.personal-settings .invoice-settings {
-  grid-column: 1/-1;
-}
-.personal-settings .invoice-fields {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.account-settings {
-  border-left: 1px solid var(--copy);
+.invoice-save > :first-child {
+  margin: 0 auto 0 0;
 }
 .account-list {
   list-style: none;
@@ -169,13 +145,12 @@
   padding-right: 10px;
 }
 .backup-status {
-  grid-column: 1/-1;
-  border-top: 1px solid var(--copy);
-  padding: 18px var(--space);
+  margin-top: 24px;
+  border-top: 1px dashed var(--line);
+  padding-top: 18px;
   flex-wrap: wrap;
   font-size: 13px;
   color: var(--muted);
-  background: var(--tint);
 }
 .backup-status .anticon,
 .backup-status strong {
@@ -187,12 +162,6 @@
 }
 .backup-status span:last-child {
   margin-left: auto;
-}
-.storage-settings {
-  grid-column: 1/-1;
-  min-width: 0;
-  padding: var(--space);
-  border-top: 1px solid var(--copy);
 }
 .storage-meter {
   display: grid;
@@ -207,7 +176,7 @@
   width: 100%;
   height: 14px;
   display: block;
-  accent-color: var(--balloon-blue);
+  accent-color: var(--blue);
 }
 .storage-meter meter::-webkit-meter-bar {
   background: var(--panel);
@@ -215,7 +184,7 @@
   border-radius: 0;
 }
 .storage-meter meter::-webkit-meter-optimum-value {
-  background: var(--balloon-blue);
+  background: var(--blue);
 }
 .storage-meter div,
 .storage-actions {
@@ -273,29 +242,26 @@
     display: block;
   }
 }
-@media (max-width: 800px) {
-  .settings {
-    grid-template-columns: minmax(0, 1fr);
+@media (max-width: 580px) {
+  .settings-title h1 {
+    font-size: 24px;
   }
-  .settings-title,
+  .settings-title {
+    margin-bottom: 18px;
+  }
+  .settings-tabs .ant-tabs-tab {
+    padding: 0 9px;
+    font-size: 13px;
+  }
+  .invoice-save > :first-child {
+    width: 100%;
+  }
   .my-account {
-    min-height: 80px;
-  }
-  .settings-heading {
-    margin-bottom: 14px;
+    gap: 10px;
   }
   .settings-heading h2 {
-    font-size: 20px;
+    font-size: 19px;
   }
-  .account-settings {
-    border-left: none;
-    border-top: 1px solid var(--copy);
-  }
-  .invoice-fields {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (max-width: 580px) {
   .settings .invoice-fields {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;

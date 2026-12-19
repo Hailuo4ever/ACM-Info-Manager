@@ -1,6 +1,9 @@
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import {
   estimate,
+  expenseCategory,
+  type PendingMaterial,
+  type SearchIndex,
   memberIds,
   registrationLabels,
   progress,
@@ -65,6 +68,38 @@ export function adminRoutes(app: App, s: Store) {
   const { db } = s
   const base = '/api/admin/contests/:id'
   app.get('/api/admin/session', async (req) => req.user)
+  app.get('/api/admin/pending', async (): Promise<PendingMaterial[]> =>
+    db
+      .select({
+        id: items.id,
+        contest: items.contest,
+        type: items.type,
+        created: items.created,
+        category: sql<string>`${items.data} ->> 'category'`,
+        cents: sql<number>`${items.data} ->> 'cents'`,
+        submitter: sql<string>`${items.data} ->> '$.snapshot.submitter'`,
+        team: sql<string | null>`${items.data} ->> '$.snapshot.team'`,
+        owner: sql<string>`${items.data} ->> '$.snapshot.owner'`,
+      })
+      .from(items)
+      .where(eq(items.status, '待核对'))
+      .orderBy(desc(items.created), desc(sql`${items}.rowid`))
+      .all()
+      .map((row) => (row.type === 'expenses' ? { ...row, category: expenseCategory(row.category) } : row)),
+  )
+  app.get('/api/admin/search-index', async (): Promise<SearchIndex> => ({
+    contests: db
+      .select({
+        id: contests.id,
+        name: sql<string>`${contests.data} ->> 'name'`,
+        start: sql<string>`${contests.data} ->> 'start'`,
+      })
+      .from(contests)
+      .orderBy(desc(sql`${contests}.rowid`))
+      .all(),
+    teams: allTeams(s).map(({ id, name, people }) => ({ id, name, people })),
+    people: rosterPeople(s).map(({ id, name, number, kind }) => ({ id, name, number, kind })),
+  }))
   app.get('/api/admin/contests', async (): Promise<ContestSummary[]> => {
     const byContest = Map.groupBy(allRegistrations(s), (t) => t.contest)
     const submissions = Map.groupBy(activity(s), (item) => item.contest)

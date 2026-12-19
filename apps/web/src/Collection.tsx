@@ -21,7 +21,6 @@ import {
   TrophyOutlined,
   ArrowRightOutlined,
   CheckCircleFilled,
-  CalendarOutlined,
   PlusOutlined,
 } from '@ant-design/icons'
 import {
@@ -347,16 +346,24 @@ export function Submission({
           </div>
         )}
         {supplement ? (
-          <Alert type="warning" message={supplement.item.reason} showIcon />
+          <>
+            <div className="supplement-item">
+              <b>
+                #{supplement.item.id}　{supplement.item.category}
+              </b>
+              <State value={supplement.item.status} />
+            </div>
+            <Alert type="warning" message="管理员留言" description={supplement.item.reason} />
+          </>
         ) : (
           <>
-            {chooseOwner && (
-              <Field name={[batch, 'owner']} need label={award ? '获奖对象' : '费用归属'}>
-                <Select options={ownerOptions(registration, award, submitter, admin?.teachers)} />
-              </Field>
-            )}
             {award ? (
               <>
+                {chooseOwner && (
+                  <Field name={[batch, 'owner']} need label="获奖对象">
+                    <Select options={ownerOptions(registration, award, submitter, admin?.teachers)} />
+                  </Field>
+                )}
                 <Field name={[batch, 'category']} label="获得奖项" need>
                   <Select
                     placeholder="选择奖项"
@@ -379,7 +386,13 @@ export function Submission({
                 <Field name={[batch, 'category']} label="费用类别" need>
                   <Select placeholder="选择类别" options={options(categories)} disabled={busy} />
                 </Field>
+                {chooseOwner && (
+                  <Field name={[batch, 'owner']} need label="费用归属">
+                    <Select options={ownerOptions(registration, award, submitter, admin?.teachers)} />
+                  </Field>
+                )}
                 <Form.Item
+                  className={chooseOwner ? 'claim-amount' : ''}
                   name={[batch, 'amount']}
                   label="申报金额（元）"
                   required
@@ -516,7 +529,13 @@ export function Submission({
       onFinish={submit}
     >
       <div className="submission-heading">
-        <h2>{supplement ? '追加补件' : titles[type]}</h2>
+        {admin ? (
+          <h2>{titles[type]}</h2>
+        ) : (
+          <Button type="text" aria-label="返回" disabled={busy} onClick={requestCancel}>
+            返回 ‹
+          </Button>
+        )}
         {key && dirty && (
           <Popconfirm
             title="清空本次草稿并返回？"
@@ -553,17 +572,20 @@ export function Submission({
           {stored ? '草稿已暂存，本标签页内最多保留 24 小时。' : '草稿暂存失败，请在本页完成提交。'}
         </p>
       )}
+      {supplement && <p className="muted">附件将追加至原材料组，之前的提交记录会保留。</p>}
       <div className="submit-bar">
-        <Button disabled={busy} onClick={requestCancel}>
-          返回
-        </Button>
+        {admin && (
+          <Button disabled={busy} onClick={requestCancel}>
+            返回
+          </Button>
+        )}
         <Button
           type="primary"
           htmlType="submit"
           disabled={uploading || errors || checkBlocked}
           loading={saving}
         >
-          确认提交 <ArrowRightOutlined aria-hidden />
+          {supplement ? '提交补件' : '确认提交'} <ArrowRightOutlined aria-hidden />
         </Button>
       </div>
     </Form>
@@ -613,14 +635,14 @@ function PublicEntry() {
   const p = t?.kind === 'individual' ? { id: t.member, name: t.name } : t?.people.find((p) => p.id === person)
   return (
     <>
-      <div className="entry-heading">
-        <h1>{c.name}</h1>
-        {(c.start || c.location) && (
+      {!sent && !type && (
+        <div className="entry-heading">
           <div>
-            {c.start && <CalendarOutlined />} {[c.start, c.location].filter(Boolean).join('　')}
+            {[c.start?.slice(0, 4), c.solo ? '个人赛' : '团体赛', c.location].filter(Boolean).join('　/　')}
           </div>
-        )}
-      </div>
+          <h1>{c.name}</h1>
+        </div>
+      )}
       {error && !sent && (
         <Alert
           type="warning"
@@ -637,6 +659,7 @@ function PublicEntry() {
           <div className="success">
             <CheckCircleFilled />
             <h2>提交成功</h2>
+            <b>{c.name}</b>
             <p>
               {sent.ids && sent.ids.length > 1
                 ? `已提交 ${sent.ids.length} 份报销材料，等待核对。`
@@ -667,7 +690,9 @@ function PublicEntry() {
         </Card>
       ) : type && t && p ? (
         <Card>
+          <h1 className="entry-title">{titles[type]}</h1>
           <b className="submitter">
+            {c.name}　/　
             {t.kind === 'team' && `${t.name} · `}
             {p.name}
           </b>
@@ -721,10 +746,13 @@ function PublicEntry() {
             )}
             {types.map((k) => (
               <button
-                className="collect-option"
+                className={`collect-option${state(c[k]) === '收集中' ? ' collecting' : ''}`}
                 key={k}
                 disabled={!p || state(c[k]) !== '收集中'}
-                onClick={() => start(k)}
+                onClick={() => {
+                  start(k)
+                  window.scrollTo(0, 0)
+                }}
               >
                 {k === 'expenses' ? <FileTextOutlined /> : <TrophyOutlined />}
                 <span>
@@ -737,6 +765,7 @@ function PublicEntry() {
                 <ArrowRightOutlined />
               </button>
             ))}
+            <p className="identity-hint">请核对{c.solo ? '' : '队伍和'}姓名，提交后如需修改请联系管理员。</p>
           </Card>
           {c.history.map((r) => (
             <Link className="receipt-link" key={r} to={`/receipts/${r}`}>
@@ -770,9 +799,10 @@ function Receipt() {
   if (!r) return <PageLoading />
   return (
     <>
-      <div className="entry-heading">
+      <div className="receipt-heading">
         <Link to={`/s/${r.slug}`}>‹ 返回比赛</Link>
-        <h1>{r.name}</h1>
+        <h1>{selected ? '补交材料' : r.name}</h1>
+        {selected && <div>{r.name}</div>}
         {[r.team, r.person].filter(Boolean).join(' · ')}　私密回执 #{r.id}
       </div>
       {error && (

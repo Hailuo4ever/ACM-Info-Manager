@@ -16,6 +16,7 @@
     "test": "vitest run --dir apps/server/tests && vitest run --dir packages/recognition/tests",
     "evaluate": "node --import tsx packages/recognition/evaluate.ts",
     "e2e": "playwright test",
+    "preview:ui": "pnpm run build && playwright test tests/dashboard.spec.ts --output=preview/ui-checks",
     "restore": "node --env-file-if-exists=.env --import tsx apps/server/src/restore.ts"
   },
   "devDependencies": {

@@ -1,4 +1,12 @@
-import { useContext, useImperativeHandle, useRef, useState, type Ref } from 'react'
+import {
+  useContext,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Ref,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
@@ -16,7 +24,21 @@ import {
   Spin,
   type InputRef,
 } from 'antd'
-import { EyeOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons'
+import {
+  ArrowRightOutlined,
+  CheckCircleOutlined,
+  CloseOutlined,
+  DownloadOutlined,
+  FileImageOutlined,
+  FilePdfOutlined,
+  FullscreenExitOutlined,
+  FullscreenOutlined,
+  LeftOutlined,
+  PlusOutlined,
+  RightOutlined,
+  ZoomInOutlined,
+  ZoomOutOutlined,
+} from '@ant-design/icons'
 import {
   cents,
   estimate,
@@ -37,7 +59,7 @@ import {
   type Contest,
   type Material,
 } from '@club/shared'
-import { api, perform, post, batchId } from './api'
+import { api, perform, post, batchId, report } from './api'
 import { AdminData, Editor, Listing, useAdminData } from './admin-ui'
 import { ExitingView } from './ViewTransition'
 import { DateInput, Field, State, named, options, useLeaveWarning } from './ui'
@@ -47,6 +69,7 @@ import { BatchRecognition, PaymentDetails, Recognition } from './Recognition'
 import { MaterialPicker } from './MaterialPicker'
 import { wholeTeam, ownerFields, ownerOptions, participant } from './ownership'
 import { AwardFields, AwardEditor } from './AwardInfo'
+import './review.css'
 
 function NewItem({
   c,
@@ -190,15 +213,13 @@ function Explanation({ note, issues, solo }: { note: string; issues?: string[]; 
 
 type ReviewControls = {
   c: Contest
+  type: Kind
   people: ReviewData['people']
   registrations: Registration[]
   rows: ReviewRow[]
+  queueName: string
   close: () => void
   show: (id: string) => void
-}
-
-function resetReviewScroll(panel: HTMLDivElement | null) {
-  panel?.parentElement?.scrollTo(0, 0)
 }
 
 function ReviewDrawer({ row, ...controls }: ReviewControls & { row: ReviewRow }) {
@@ -212,23 +233,41 @@ function ReviewDrawer({ row, ...controls }: ReviewControls & { row: ReviewRow })
   const item = detail?.item ?? row
   // Keep the drawer mounted. Its controls belong to the keyed form, so switching
   // groups resets the draft, attachment selection and actions together.
-  const leave = useRef<() => void>(null)
+  const leave = useRef<(target?: ReviewRow) => void>(null)
   const [extra, setExtra] = useState<HTMLDivElement | null>(null)
   const [footer, setFooter] = useState<HTMLDivElement | null>(null)
+  const selected = useRef<HTMLButtonElement>(null)
+  const award = controls.type === 'awards'
+  useLayoutEffect(() => {
+    selected.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [item.id, isPending])
+  function close() {
+    if (isPlaceholderData || !leave.current) controls.close()
+    else leave.current()
+  }
   return (
     <Drawer
       open
       className="review-drawer"
-      onClose={() => (isPlaceholderData || !leave.current ? controls.close() : leave.current())}
-      width={1180}
+      onClose={close}
+      closable={false}
+      width="min(100%, 1540px)"
       title={
-        <>
-          #{item.id} · {item.snapshot.team ?? item.snapshot.owner} · {item.category}
+        <div className="review-title">
+          <span title={controls.c.name}>{controls.c.name}</span>
+          <RightOutlined aria-hidden />
+          <strong>{titles[controls.type]}核对</strong>
+          <code>#{item.id}</code>
           {isPlaceholderData && <Spin delay={150} size="small" />}
-        </>
+        </div>
       }
       loading={isPending}
-      extra={controls.rows.length > 1 && <div ref={setExtra} inert={isPlaceholderData} />}
+      extra={
+        <div className="review-controls">
+          <div ref={setExtra} inert={isPlaceholderData} />
+          <Button aria-label="关闭核对" icon={<CloseOutlined />} onClick={close} />
+        </div>
+      }
       footer={detail && item.status !== '已作废' && <div ref={setFooter} inert={isPlaceholderData} />}
     >
       {error && (
@@ -239,24 +278,177 @@ function ReviewDrawer({ row, ...controls }: ReviewControls & { row: ReviewRow })
         />
       )}
       {detail && (
-        <div
-          key={item.id}
-          ref={resetReviewScroll}
-          className="review-panel"
-          inert={isPlaceholderData}
-          aria-busy={isPlaceholderData}
-        >
-          <Check
-            {...controls}
-            {...detail}
-            pending={isPlaceholderData}
-            extra={extra}
-            footer={footer}
-            requestClose={leave}
-          />
+        <div className="review-grid" inert={isPlaceholderData} aria-busy={isPlaceholderData}>
+          <aside className="review-queue" aria-label={controls.queueName}>
+            <h3>
+              {controls.queueName}　{controls.rows.length}
+            </h3>
+            {controls.rows.map((entry) => {
+              const active = item.id === entry.id
+              const { submitter, team, owner } = entry.snapshot
+              return (
+                <button
+                  type="button"
+                  key={entry.id}
+                  ref={active ? selected : undefined}
+                  aria-current={active}
+                  disabled={active}
+                  onClick={() => leave.current?.(entry)}
+                >
+                  <span>
+                    <strong>
+                      {submitter} · {award ? (team ?? owner) : entry.category}
+                    </strong>
+                    <small>
+                      {award ? certificateInfo(entry).level : yuan(entry.cents)}
+                      {entry.status !== '待核对' && ' · ' + entry.status}
+                    </small>
+                  </span>
+                  <RightOutlined aria-hidden />
+                </button>
+              )
+            })}
+          </aside>
+          <div className="review-panel" key={item.id}>
+            <Check
+              {...controls}
+              {...detail}
+              pending={isPlaceholderData}
+              extra={extra}
+              footer={footer}
+              requestClose={leave}
+            />
+          </div>
         </div>
       )}
     </Drawer>
+  )
+}
+
+function Evidence({
+  files,
+  index,
+  select,
+}: {
+  files: Material[]
+  index: number
+  select: (index: number) => void
+}) {
+  const panel = useRef<HTMLElement>(null)
+  const file = files[index]
+  const [zoom, setZoom] = useState(1)
+  const [full, setFull] = useState(false)
+  useEffect(() => {
+    const sync = () => setFull(document.fullscreenElement === panel.current)
+    document.addEventListener('fullscreenchange', sync)
+    return () => document.removeEventListener('fullscreenchange', sync)
+  }, [])
+  function choose(i: number) {
+    setZoom(1)
+    select(i)
+    panel.current?.scrollTo(0, 0)
+  }
+  const kinds = Map.groupBy(files, (f) => f.kind)
+  function filename(f: Material) {
+    return (
+      <>
+        {/\.pdf$/i.test(f.name) ? <FilePdfOutlined aria-hidden /> : <FileImageOutlined aria-hidden />}
+        <span>
+          {f.name}
+          {f.deleted && ' · 原件已清理'}
+        </span>
+      </>
+    )
+  }
+  return (
+    <section className="review-evidence" ref={panel} aria-label="提交材料">
+      <div className="evidence-tools">
+        <div className="evidence-tabs">
+          {Array.from(kinds, ([kind, group]) => (
+            <button
+              key={kind}
+              type="button"
+              aria-pressed={file.kind === kind}
+              onClick={() => {
+                if (file.kind !== kind) choose(files.indexOf(group.find((f) => !f.deleted) ?? group[0]))
+              }}
+            >
+              {kind === '证书' ? '获奖证书' : materialLabel(kind)}
+              {file.kind === kind && group.length > 1 && `　${group.indexOf(file) + 1} / ${group.length}`}
+            </button>
+          ))}
+        </div>
+        <Space size={6}>
+          <Button
+            aria-label="缩小"
+            icon={<ZoomOutOutlined />}
+            disabled={!!file.deleted || zoom <= 0.5}
+            onClick={() => setZoom(zoom - 0.25)}
+          />
+          <Button
+            aria-label="放大"
+            icon={<ZoomInOutlined />}
+            disabled={!!file.deleted || zoom >= 4}
+            onClick={() => setZoom(zoom + 0.25)}
+          />
+          {document.fullscreenEnabled && (
+            <Button
+              aria-label={full ? '退出全屏' : '全屏预览'}
+              icon={full ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
+              onClick={() =>
+                (full ? document.exitFullscreen() : panel.current?.requestFullscreen())?.catch(report)
+              }
+            />
+          )}
+        </Space>
+      </div>
+      <div className="evidence-sheet" key={file.id}>
+        <FileViewer file={file} admin zoom={zoom} />
+      </div>
+      <div className="evidence-controls">
+        {files.length === 1 ? (
+          <span className="evidence-name">{filename(file)}</span>
+        ) : (
+          <Space>
+            <Button
+              aria-label="上一份附件"
+              icon={<LeftOutlined />}
+              disabled={index === 0}
+              onClick={() => choose(index - 1)}
+            />
+            <span aria-live="polite">
+              {index + 1} / {files.length}
+            </span>
+            <Button
+              aria-label="下一份附件"
+              icon={<RightOutlined />}
+              disabled={index === files.length - 1}
+              onClick={() => choose(index + 1)}
+            />
+          </Space>
+        )}
+        {!file.deleted && (
+          <a download={file.name} href={`/api/admin/files/${file.id}?download=1`}>
+            下载原件 <DownloadOutlined />
+          </a>
+        )}
+      </div>
+      {files.length > 1 && (
+        <div className="evidence-files">
+          {files.map((f, i) => (
+            <button
+              key={f.id}
+              type="button"
+              aria-pressed={i === index}
+              onClick={() => choose(i)}
+              title={f.name}
+            >
+              {filename(f)}
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
   )
 }
 
@@ -267,6 +459,7 @@ function Check({
   people,
   registrations,
   rows,
+  queueName,
   close,
   show,
   extra,
@@ -277,7 +470,7 @@ function Check({
   ReviewDetails & {
     extra: HTMLDivElement | null
     footer: HTMLDivElement | null
-    requestClose: Ref<() => void>
+    requestClose: Ref<(target?: ReviewRow) => void>
     pending: boolean
   }) {
   const [fileIndex, setFileIndex] = useState(() =>
@@ -288,7 +481,6 @@ function Check({
     ),
     file = v.files[fileIndex],
     index = rows.findIndex((r) => r.id === v.id)
-  const viewer = useRef<HTMLDivElement>(null)
   const amountInput = useRef<InputRef>(null)
   const estimateData = estimate(related),
     award = v.type === 'awards',
@@ -322,7 +514,13 @@ function Check({
   const stale = !saving && initial.version !== v.version
   const writable = !stale && v.status !== '已作废'
   const editable = writable && !saving && v.status !== '已确认'
-  const nextPending = index >= 0 ? rows.slice(index + 1).find((row) => row.status === '待核对') : undefined
+  const nextPending =
+    index >= 0
+      ? rows
+          .slice(index + 1)
+          .concat(rows.slice(0, index))
+          .find((row) => row.status === '待核对')
+      : undefined
   const subtotal = (estimateData.amount / 100).toFixed(2)
   const complete = !estimateData.partial && related.length === v.files.filter((f) => f.kind === '发票').length
   const canUseSubtotal =
@@ -348,7 +546,7 @@ function Check({
       onOk: proceed,
     })
   }
-  useImperativeHandle(requestClose, () => () => leave())
+  useImperativeHandle(requestClose, () => leave)
   async function review(status: Item['status'], values: object = {}) {
     setSaving(true)
     try {
@@ -385,15 +583,22 @@ function Check({
         index >= 0 &&
         createPortal(
           <Space className="review-position">
-            <Button disabled={saving || index === 0} onClick={() => leave(rows[index - 1])}>
-              上一组
-            </Button>
-            <span>
+            <span aria-live="polite">
+              <span className="queue-label">{queueName}　</span>
               {index + 1} / {rows.length}
             </span>
-            <Button disabled={saving || index === rows.length - 1} onClick={() => leave(rows[index + 1])}>
-              下一组
-            </Button>
+            <Button
+              aria-label="上一组"
+              icon={<LeftOutlined />}
+              disabled={saving || index === 0}
+              onClick={() => leave(rows[index - 1])}
+            />
+            <Button
+              aria-label="下一组"
+              icon={<RightOutlined />}
+              disabled={saving || index === rows.length - 1}
+              onClick={() => leave(rows[index + 1])}
+            />
           </Space>,
           extra,
         )}
@@ -476,7 +681,13 @@ function Check({
                     <Field label="补件原因" name="reason" need />
                   </Editor>
                 )}
-                <Button type="primary" loading={saving} onClick={confirm}>
+                <Button
+                  type="primary"
+                  loading={saving}
+                  onClick={confirm}
+                  icon={nextPending && <ArrowRightOutlined aria-hidden />}
+                  iconPosition="end"
+                >
                   {nextPending ? '确认并查看下一组' : '确认材料'}
                 </Button>
               </div>
@@ -484,173 +695,143 @@ function Check({
           </div>,
           footer,
         )}
-      {stale && <Alert type="warning" message="这组材料刚刚有更新，请重新打开核对。" />}
-      <div className="split preview">
-        <section>
-          <div className="review-people">
-            <div>
-              <small>提交人</small>
-              <strong>{v.snapshot.submitter}</strong>
-            </div>
-            <div>
-              <small>归属</small>
-              <strong>{v.snapshot.owner}</strong>
-            </div>
-            <State value={v.status} />
+      <Evidence files={v.files} index={fileIndex} select={setFileIndex} />
+      <section className="review-verdict">
+        {stale && <Alert type="warning" message="这组材料刚刚有更新，请重新打开核对。" />}
+        <div className="review-category">
+          <h2>
+            {v.category}
+            {award && ' · ' + v.snapshot.owner}
+          </h2>
+          <State value={v.status} />
+        </div>
+        <div className="review-people">
+          <div>
+            <strong>{v.snapshot.submitter}</strong>
+            <small>提交人</small>
           </div>
-          <Explanation solo={c.solo} note={v.note} issues={v.uploadIssues} />
-          {!award ? (
-            <>
-              <h3>申报 {yuan(v.cents)}</h3>
-              <div className="invoice-totals">
-                {estimateData.count > 0 && (
-                  <div>
-                    可信小计 · {estimateData.count} 张 <b>{yuan(estimateData.amount)}</b>
-                  </div>
-                )}
-                {!complete ? (
-                  <div>
-                    {estimateData.pendingText || '发票识别未完成'} <b>{estimateData.pending}</b>
-                  </div>
+          {v.snapshot.team && (
+            <div>
+              <strong>{v.snapshot.team}</strong>
+              <small>参赛队伍</small>
+            </div>
+          )}
+          <div>
+            <strong>{v.snapshot.owner}</strong>
+            <small>{award ? '获奖对象' : '费用归属'}</small>
+          </div>
+        </div>
+        <Explanation solo={c.solo} note={v.note} issues={v.uploadIssues} />
+        {!file.deleted && file.kind === '凭证' && /\.(png|jpe?g)$/i.test(file.name) && (
+          <PaymentDetails file={file.id} />
+        )}
+        {!award ? (
+          <>
+            <div className="review-totals">
+              <div>
+                <small>申报金额</small>
+                <b>{yuan(v.cents)}</b>
+              </div>
+              <div>
+                <small>可信小计{estimateData.count > 0 && ` · ${estimateData.count} 张`}</small>
+                <b>{estimateData.count ? yuan(estimateData.amount) : '—'}</b>
+              </div>
+              <div>
+                <small>{complete ? '差额' : '待核实'}</small>
+                {complete ? (
+                  <b className={estimateData.amount !== v.cents ? 'danger' : 'matched'}>
+                    {yuan(estimateData.amount - v.cents)}
+                  </b>
                 ) : (
-                  <div>
-                    可信小计与申报差额
-                    <b className={estimateData.amount !== v.cents ? 'danger' : undefined}>
-                      {yuan(estimateData.amount - v.cents)}
-                    </b>
-                  </div>
+                  <b>{estimateData.pending}</b>
                 )}
               </div>
-              {!!otherIssues.length && (
-                <Alert type="warning" message={[...new Set(otherIssues)].join(' · ')} />
-              )}
-              <div className="approved-label">
-                <label htmlFor="approved-amount">核定金额（元）</label>
-                {canUseSubtotal && subtotal !== amount && (
-                  <Button size="small" type="link" onClick={() => changeAmount(subtotal)}>
-                    填入可信小计
-                  </Button>
-                )}
-              </div>
-              <Input
-                id="approved-amount"
-                ref={amountInput}
-                inputMode="decimal"
-                prefix="¥"
-                value={amount}
-                status={amountError ? 'error' : undefined}
-                aria-invalid={!!amountError}
-                aria-describedby={amountError ? 'amount-error' : undefined}
-                onChange={(e) => changeAmount(e.target.value)}
-                disabled={!editable}
-              />
-              {amountError && (
-                <small className="danger" role="alert" id="amount-error">
-                  {amountError}
-                </small>
-              )}
-            </>
-          ) : (
-            <>
-              <AwardFields value={info} onChange={setInfo} disabled={!editable} />
-              <div className="award-fields">
-                <label>
-                  证书编号
-                  <Input
-                    disabled={!editable}
-                    maxLength={500}
-                    value={code}
-                    onChange={(e) => setCode(e.target.value)}
-                  />
-                </label>
-                <label>
-                  颁发日期
-                  <DateInput disabled={!editable} value={date} onChange={(e) => setDate(e.target.value)} />
-                </label>
-              </div>
-            </>
-          )}
-          <label className="review-memo">
-            管理备注
-            <Input.TextArea
-              disabled={!editable}
-              maxLength={500}
-              value={memo}
-              onChange={(e) => note(e.target.value)}
-            />
-          </label>
-          <h3>提交材料</h3>
-          {v.files.map((f, i) => (
-            <button
-              key={f.id}
-              type="button"
-              className="review-file"
-              aria-pressed={file.id === f.id}
-              onClick={() => {
-                setFileIndex(i)
-                viewer.current?.scrollIntoView({ block: 'start' })
-              }}
-            >
-              <span>{materialLabel(f.kind)}</span>
-              <span>
-                {f.name}
-                {f.deleted && ' · 原件已清理'}
-              </span>
-              {!f.deleted && <EyeOutlined aria-hidden />}
-            </button>
-          ))}
-          {v.additions.map((a) => (
-            <div key={a.time}>
-              <small>补件 {a.time.replace('T', ' ')}</small>
-              <Explanation solo={c.solo} note={a.note} issues={a.uploadIssues} />
             </div>
-          ))}
-          {!!history.data?.length && (
-            <details className="review-history">
-              <summary>材料变更记录（{history.data.length}）</summary>
-              {history.data.map((h) => (
-                <p key={h.id}>
-                  {[h.time.replace('T', ' '), h.actor, h.status, h.reason].filter(Boolean).join(' · ')}
-                  <small>
-                    {[h.team, h.owner, h.category].filter(Boolean).join(' · ')}{' '}
-                    {h.approved !== null && yuan(h.approved)}
-                  </small>
-                </p>
-              ))}
-            </details>
-          )}
-        </section>
-        <section>
-          <div ref={viewer} className="review-viewer">
-            {v.files.length > 1 && (
-              <div className="attachment-nav">
-                <Button
-                  aria-label="上一份附件"
-                  icon={<LeftOutlined />}
-                  disabled={fileIndex === 0}
-                  onClick={() => setFileIndex(fileIndex - 1)}
-                />
-                <span aria-live="polite">
-                  {fileIndex + 1} / {v.files.length} · {materialLabel(file.kind)} · {file.name}
-                </span>
-                <Button
-                  aria-label="下一份附件"
-                  icon={<RightOutlined />}
-                  disabled={fileIndex === v.files.length - 1}
-                  onClick={() => setFileIndex(fileIndex + 1)}
-                />
-              </div>
+            {!complete ? (
+              <p className="danger">{estimateData.pendingText || '发票识别未完成'}</p>
+            ) : canUseSubtotal && v.cents === estimateData.amount ? (
+              <p className="matched">
+                <CheckCircleOutlined /> 可信小计与申报金额一致
+              </p>
+            ) : null}
+            {!!otherIssues.length && <Alert type="warning" message={[...new Set(otherIssues)].join(' · ')} />}
+            <div className="approved-label">
+              <label htmlFor="approved-amount">核定金额（元）</label>
+              {canUseSubtotal && subtotal !== amount && (
+                <Button size="small" type="link" onClick={() => changeAmount(subtotal)}>
+                  填入可信小计
+                </Button>
+              )}
+            </div>
+            <Input
+              id="approved-amount"
+              ref={amountInput}
+              inputMode="decimal"
+              prefix="¥"
+              value={amount}
+              status={amountError ? 'error' : undefined}
+              aria-invalid={!!amountError}
+              aria-describedby={amountError ? 'amount-error' : undefined}
+              onChange={(e) => changeAmount(e.target.value)}
+              disabled={!editable}
+            />
+            {amountError && (
+              <small className="danger" role="alert" id="amount-error">
+                {amountError}
+              </small>
             )}
-            {!file.deleted && file.kind === '凭证' && /\.(png|jpe?g)$/i.test(file.name) && (
-              <PaymentDetails file={file.id} />
-            )}
-            <FileViewer key={file.id} file={file} admin />
+          </>
+        ) : (
+          <>
+            <AwardFields value={info} onChange={setInfo} disabled={!editable} />
+            <div className="award-fields">
+              <label>
+                证书编号
+                <Input
+                  disabled={!editable}
+                  maxLength={500}
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                />
+              </label>
+              <label>
+                颁发日期
+                <DateInput disabled={!editable} value={date} onChange={(e) => setDate(e.target.value)} />
+              </label>
+            </div>
+          </>
+        )}
+        <label className="review-memo">
+          管理备注
+          <Input.TextArea
+            disabled={!editable}
+            maxLength={500}
+            value={memo}
+            onChange={(e) => note(e.target.value)}
+          />
+        </label>
+        {v.additions.map((a) => (
+          <div key={a.time}>
+            <small>补件 {a.time.replace('T', ' ')}</small>
+            <Explanation solo={c.solo} note={a.note} issues={a.uploadIssues} />
           </div>
-          {job && (
-            <Recognition key={job.id} job={job} deleted={file.deleted} writable={writable && !saving} />
-          )}
-        </section>
-      </div>
+        ))}
+        {!!history.data?.length && (
+          <details className="review-history">
+            <summary>材料变更记录（{history.data.length}）</summary>
+            {history.data.map((h) => (
+              <p key={h.id}>
+                {[h.time.replace('T', ' '), h.actor, h.status, h.reason].filter(Boolean).join(' · ')}
+                <small>
+                  {[h.team, h.owner, h.category].filter(Boolean).join(' · ')}{' '}
+                  {h.approved !== null && yuan(h.approved)}
+                </small>
+              </p>
+            ))}
+          </details>
+        )}
+        {job && <Recognition key={job.id} job={job} deleted={file.deleted} writable={writable && !saving} />}
+      </section>
     </>
   )
 }
@@ -676,8 +857,11 @@ function ReviewTable({
   const [activeParams, setParams] = useSearchParams()
   const exiting = useContext(ExitingView)
   const params = exiting ? new URLSearchParams(exiting.search) : activeParams
-  const [adding, add] = useState(false),
-    [id, show] = useState<string>()
+  const [adding, add] = useState(false)
+  const id = params.get('review')
+  function show(value?: string) {
+    filter('review', value)
+  }
   const registration = registrations.find((t) => t.id === params.get('registration'))?.id
   const status = states.find((s) => s === params.get('status'))
   const selectedCategory = params.get('category') || undefined
@@ -703,7 +887,7 @@ function ReviewTable({
       (!status || v.status === status) &&
       (!category || category === v.category) &&
       (!abnormal || v.issues.length || v.explained) &&
-      [v.snapshot.owner, v.snapshot.team, v.snapshot.submitter, v.category, ...v.snapshot.names]
+      ['#' + v.id, v.snapshot.owner, v.snapshot.team, v.snapshot.submitter, v.category, ...v.snapshot.names]
         .join(' ')
         .toLowerCase()
         .includes(q),
@@ -716,12 +900,25 @@ function ReviewTable({
       extra={
         <Space wrap>
           {!award && <BatchRecognition key={c.id} contest={c.id} jobs={jobs} />}
-          <Button type="primary" onClick={() => add(true)} disabled={!registrations.length}>
+          <Button
+            type="primary"
+            icon={<PlusOutlined aria-hidden />}
+            onClick={() => add(true)}
+            disabled={!registrations.length}
+          >
             管理员代录
           </Button>
         </Space>
       }
     >
+      {id && !current && (
+        <Alert
+          type="warning"
+          message="未找到这组材料，请查看本场材料列表。"
+          closable
+          onClose={() => show()}
+        />
+      )}
       <div className="review-filters">
         <Input.Search
           placeholder={c.solo ? '提交人、参赛人或类别' : '提交人、归属或队名'}
@@ -817,7 +1014,9 @@ function ReviewTable({
             render: (_, v) => (
               <Space>
                 {award && v.status === '已确认' && <AwardEditor item={v} />}
-                <Button onClick={() => show(v.id)}>查看核对</Button>
+                <Button type="text" onClick={() => show(v.id)}>
+                  查看核对 <ArrowRightOutlined aria-hidden />
+                </Button>
               </Space>
             ),
           },
@@ -852,7 +1051,9 @@ function ReviewTable({
                 </span>
               )}
               {award && v.status === '已确认' && <AwardEditor item={v} />}
-              <Button onClick={() => show(v.id)}>查看核对</Button>
+              <Button type="text" onClick={() => show(v.id)}>
+                查看核对 <ArrowRightOutlined aria-hidden />
+              </Button>
             </div>
           </div>
         )}
@@ -863,6 +1064,8 @@ function ReviewTable({
       {!exiting && current && (
         <ReviewDrawer
           row={current}
+          type={type}
+          queueName={pendingOnly ? '本场待核对' : filtered ? '筛选结果' : '本场材料'}
           people={people}
           registrations={registrations}
           c={c}

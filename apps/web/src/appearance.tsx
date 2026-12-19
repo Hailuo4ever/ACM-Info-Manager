@@ -56,7 +56,7 @@ function design(dark: boolean, reduceMotion: boolean): ThemeConfig {
       fontFamily: 'Inter, "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
       fontFamilyCode: '"Space Grotesk", monospace',
       borderRadius: 0,
-      controlHeight: 38,
+      controlHeight: 40,
       controlHeightLG: 46,
       controlHeightSM: 30,
       colorPrimary: red,
@@ -114,10 +114,10 @@ function design(dark: boolean, reduceMotion: boolean): ThemeConfig {
         horizontalItemGutter: 0,
         horizontalItemPadding: '14px 20px',
         itemColor: copy,
-        itemSelectedColor: ink,
+        itemSelectedColor: panel,
         itemHoverColor: copy,
-        itemActiveColor: ink,
-        inkBarColor: red,
+        itemActiveColor: panel,
+        inkBarColor: copy,
       },
       Select: {
         optionSelectedBg: copy,
@@ -126,10 +126,10 @@ function design(dark: boolean, reduceMotion: boolean): ThemeConfig {
         multipleItemBg: inset,
       },
       Segmented: {
-        trackBg: inset,
+        trackBg: panel,
         trackPadding: 0,
-        itemSelectedBg: red,
-        itemSelectedColor: ink,
+        itemSelectedBg: copy,
+        itemSelectedColor: panel,
         itemColor: copy,
       },
       Input: { activeShadow: `0 0 0 1px ${red}`, activeBorderColor: red, hoverBorderColor: copy },
@@ -190,9 +190,7 @@ export function Brand({ label = '信息管理系统' }: { label?: string }) {
   return (
     <div className="brand">
       <img src="/club-mark.svg" width="86" height="49" alt="" />
-      <div className="brand-title">
-        TGU-ACM <span>{label}</span>
-      </div>
+      <div className="brand-title">TGU-ACM {label && <span>{label}</span>}</div>
     </div>
   )
 }

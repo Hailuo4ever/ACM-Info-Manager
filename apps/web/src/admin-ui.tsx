@@ -77,6 +77,7 @@ export function Editor<T extends object = Record<string, unknown>>({
   onOpen,
   width = 530,
   button,
+  defaultOpen = false,
   submit = '保存',
 }: {
   title: string
@@ -87,9 +88,10 @@ export function Editor<T extends object = Record<string, unknown>>({
   onOpen?: () => void | Promise<void>
   width?: number
   button?: ButtonProps
+  defaultOpen?: boolean
   submit?: string
 }) {
-  const [open, set] = useState(false),
+  const [open, set] = useState(defaultOpen),
     [preparing, prepare] = useState(false),
     [busy, loading] = useState(false)
   const [form] = Form.useForm<T>()

@@ -1,0 +1,289 @@
+.workspace {
+  --balloon-blue: var(--blue);
+  --mast: 70px;
+  --edge: clamp(14px, 2vw, 32px);
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  margin: var(--edge) auto;
+  width: min(calc(100% - 2 * var(--edge)), 1300px);
+  min-height: min(730px, calc(100dvh - 2 * var(--edge) - 64px));
+}
+.sidebar {
+  background: var(--ink);
+  color: var(--paper);
+  border-right: 1px solid var(--copy);
+}
+.sidebar-inner {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  height: min(100%, 100dvh);
+  min-height: min-content;
+}
+.side-logo,
+.side-account,
+.sidebar nav a,
+.work-header,
+.work-header > div,
+.search-launch {
+  display: flex;
+  align-items: center;
+}
+.side-logo {
+  height: var(--mast);
+  flex-shrink: 0;
+  justify-content: center;
+  border-bottom: 1px solid #51514d;
+}
+.side-logo:hover {
+  color: var(--gold);
+}
+.side-logo .brand {
+  font-size: 24px;
+  letter-spacing: -0.055em;
+}
+.side-logo img {
+  width: 60px;
+}
+.sidebar nav {
+  padding: 0 12px 24px;
+}
+.sidebar small {
+  color: #bdb9af;
+  font-size: 13px;
+}
+.sidebar nav small {
+  font: 600 11px/1.5 var(--display);
+  letter-spacing: 0.09em;
+  margin: 28px 0 8px 16px;
+}
+.sidebar nav a {
+  padding: 13px 17px;
+  gap: 14px;
+  margin-top: 4px;
+  font-size: 15px;
+  font-weight: 520;
+  transition: background-color 0.18s;
+}
+.sidebar nav a:hover,
+.side-account button:hover {
+  background: #373732;
+  color: var(--paper);
+}
+.sidebar nav a[aria-current] {
+  color: var(--ink);
+  background: var(--gold);
+  font-weight: 700;
+}
+.sidebar .anticon {
+  font-size: 19px;
+}
+.sidebar :focus-visible {
+  outline-color: var(--gold);
+}
+.side-account {
+  margin-top: auto;
+  padding: 18px 12px 18px 20px;
+  border-top: 1px solid #51514d;
+  justify-content: space-between;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.side-account button {
+  background: none;
+  border: 0;
+  padding: 10px;
+  display: grid;
+  color: inherit;
+  cursor: pointer;
+}
+.work-area {
+  min-width: 0;
+}
+.work-header {
+  min-height: var(--mast);
+  padding: 0 var(--space);
+  justify-content: space-between;
+  border-bottom: 1px solid var(--copy);
+}
+.work-header > div:first-child {
+  gap: 20px;
+  font: 650 15px/1.4 var(--display);
+}
+.work-header .tool-button {
+  border: none;
+  background: transparent;
+  min-width: 35px;
+  padding: 7px;
+}
+.work-header .tool-button:hover,
+.search-launch:hover {
+  color: var(--copy);
+  background: var(--inset);
+}
+.search-launch {
+  gap: 14px;
+  justify-content: space-between;
+  background: var(--tint);
+  color: var(--muted);
+  height: 36px;
+  border: 1px solid var(--line);
+  padding: 0 12px;
+  cursor: pointer;
+}
+.search-launch kbd {
+  border: 1px solid var(--line);
+  padding: 2px 6px;
+  font: 600 12px var(--body);
+}
+.search-results,
+.gate-options {
+  max-height: 50vh;
+  margin-top: 12px;
+  overflow: auto;
+}
+.search-results a,
+.gate-options a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.search-results a span {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+.search-results a small {
+  margin: 0 0 0 auto;
+  text-align: right;
+  max-width: 48%;
+}
+.search-results a:hover,
+.search-results .highlight,
+.gate-options a:hover {
+  background: var(--tint);
+}
+.gate-options a {
+  justify-content: space-between;
+}
+@media (max-width: 1140px) {
+  .workspace {
+    grid-template-columns: 178px minmax(0, 1fr);
+  }
+  .side-logo .brand {
+    font-size: 21px;
+  }
+  .side-logo img {
+    width: 48px;
+  }
+  .sidebar nav a {
+    padding-inline: 12px;
+    gap: 10px;
+  }
+}
+@media (max-width: 980px) {
+  .workspace {
+    display: block;
+    --mast: 56px;
+    width: calc(100% - 24px);
+    --edge: 12px;
+  }
+  .sidebar {
+    border-right: 0;
+  }
+  .sidebar-inner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    position: static;
+  }
+  .side-logo {
+    justify-content: flex-start;
+    padding-left: 16px;
+    border: 0;
+  }
+  .side-account {
+    grid-column: 2;
+    grid-row: 1;
+    margin: 0;
+    padding: 0 7px;
+    border: 0;
+  }
+  .side-account strong {
+    display: block;
+    max-width: 24vw;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .sidebar small {
+    display: none;
+  }
+  .sidebar nav {
+    display: flex;
+    grid-column: 1/-1;
+    overflow: auto;
+    padding: 0;
+    border-top: 1px solid #51514d;
+  }
+  .sidebar nav > div {
+    display: contents;
+  }
+  .sidebar nav a {
+    flex: 1 0 auto;
+    margin: 0;
+    justify-content: center;
+    font-size: 14px;
+    padding: 11px;
+    gap: 6px;
+  }
+  .sidebar nav .anticon {
+    font-size: 16px;
+  }
+}
+@media (max-width: 730px) {
+  .workspace {
+    --edge: 0px;
+    width: 100%;
+    border-width: 0 0 1px;
+    margin-bottom: 12px;
+  }
+  .work-header {
+    min-height: 52px;
+    padding-right: 8px;
+  }
+  .work-header > div:first-child {
+    gap: 10px;
+    font-size: 14px;
+  }
+  .work-header .tools {
+    gap: 0;
+  }
+  .search-launch {
+    background: transparent;
+    border: 0;
+    font-size: 18px;
+    padding: 9px;
+  }
+  .search-launch span:not(.anticon),
+  .search-launch kbd {
+    display: none;
+  }
+  .sidebar nav {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    overflow: visible;
+  }
+  .sidebar nav a {
+    padding: 9px 0;
+    font-size: 13px;
+    gap: 4px;
+  }
+}
+@media (max-width: 379px) {
+  .sidebar nav .anticon {
+    display: none;
+  }
+}

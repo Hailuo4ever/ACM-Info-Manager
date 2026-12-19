@@ -1,0 +1,347 @@
+.archive,
+.statistics {
+  min-width: 0;
+  container-type: inline-size;
+}
+.archive-filters,
+.award-filters,
+.award-view {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 0 var(--space) 21px;
+}
+.archive-filters > .ant-input-affix-wrapper {
+  flex: 1 1 190px;
+  max-width: 315px;
+  margin-inline-end: auto;
+}
+.archive-filters .ant-input-prefix {
+  margin-inline-end: 10px;
+}
+.archive-filters .ant-select {
+  width: 142px;
+}
+.archive-tabs {
+  display: inline-flex;
+  align-self: start;
+  border: 1px solid var(--copy);
+  color: var(--copy);
+  max-width: 100%;
+}
+.archive-tabs > *,
+.archive-manage {
+  color: inherit;
+  background: var(--panel);
+  border: 0;
+  font-weight: 620;
+  padding: 0 15px;
+  min-height: 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.archive-manage {
+  border: 1px solid var(--copy);
+  min-height: 40px;
+}
+.archive-tabs > * + * {
+  border-inline-start: 1px solid var(--copy);
+}
+.archive-tabs > *:hover,
+.archive-manage:hover {
+  background: var(--inset);
+  color: var(--copy);
+}
+.archive-tabs > :is(.active, [aria-pressed='true']) {
+  background: var(--copy);
+  color: var(--panel);
+}
+.archive-split {
+  display: grid;
+  grid-template-columns: clamp(295px, 34%, 354px) minmax(0, 1fr);
+  border-top: 1px solid var(--copy);
+}
+.archive > .ant-empty {
+  padding: 54px var(--space);
+  border-top: 1px solid var(--copy);
+}
+.archive-list {
+  overflow-y: auto;
+  border-inline-end: 1px solid var(--copy);
+  max-height: max(355px, calc(100dvh - 310px));
+}
+.archive-list table,
+.archive-history table,
+.award-table table {
+  width: 100%;
+  border-spacing: 0;
+  text-align: left;
+}
+.archive-list td {
+  padding: 0;
+}
+.archive-list td:first-child {
+  width: 100%;
+}
+.archive-list td:nth-child(2) {
+  text-align: center;
+}
+.archive-list td:nth-child(2) .status {
+  margin-top: 6px;
+}
+.archive-list td:nth-child(2) .ant-btn {
+  display: block;
+  margin: 0 auto;
+}
+article.archive-row {
+  display: flex;
+}
+.archive-row {
+  position: relative;
+}
+.archive-row:hover,
+.archive-row.is-selected {
+  background: color-mix(in srgb, var(--inset) 50%, var(--panel));
+}
+.archive-row.is-selected {
+  box-shadow: inset 5px 0 var(--red);
+}
+.archive-row + .archive-row,
+.archive-row + .archive-row td {
+  border-top: 1px solid var(--line);
+}
+.archive-row button:not(.ant-btn) {
+  display: flex;
+  align-items: center;
+  text-align: start;
+  justify-content: center;
+  cursor: pointer;
+  color: inherit;
+  background: transparent;
+  border: none;
+  gap: 11px;
+  min-width: 34px;
+  padding: 15px 10px;
+  overflow-wrap: anywhere;
+}
+.archive-row button:not(.ant-btn):focus-visible {
+  outline-offset: -3px;
+}
+.archive-row > button:first-child,
+.archive-list td:first-child button:not(.ant-btn) {
+  flex: 1;
+  width: 100%;
+  padding-inline: clamp(12px, 2cqw, 22px) 0;
+}
+.archive-row button > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+.archive-row button b {
+  font-size: 15px;
+}
+.archive-row button small {
+  margin-top: 2px;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 17ch;
+}
+.archive-row button small:empty {
+  display: none;
+}
+.archive-row button small + small {
+  font-size: 12px;
+}
+.archive-row button .status {
+  justify-content: center;
+  min-width: 50px;
+}
+.archive-tile {
+  display: grid;
+  place-items: center;
+  width: 37px;
+  height: 37px;
+  flex: none;
+  background: var(--gold);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  font: 700 16px var(--display);
+}
+.archive-row:nth-child(4n + 2) .archive-tile {
+  background: #165ee3;
+  color: white;
+}
+.archive-row:nth-child(4n + 3) .archive-tile {
+  background: var(--red);
+}
+.archive-row:nth-child(4n) .archive-tile {
+  background: var(--inset);
+  color: var(--copy);
+  border-color: var(--copy);
+}
+.archive-count {
+  margin: 0;
+  padding: 9px var(--space);
+  border-top: 1px solid var(--line);
+}
+.archive-info {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 18px var(--space);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+.archive-info > header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+.archive-info h2 {
+  font-size: 23px;
+  margin: 0;
+}
+.archive-details {
+  padding: 0;
+}
+.archive-empty,
+.archive-note {
+  color: var(--muted);
+  background: color-mix(in srgb, var(--inset) 48%, var(--panel));
+  padding: 16px var(--space);
+  font-size: 13px;
+  margin: 0;
+}
+.archive-note {
+  border-top: 1px solid var(--line);
+}
+.archive-history,
+.award-table {
+  overflow: auto;
+  max-height: 64dvh;
+  font-size: 14px;
+}
+.archive-history table {
+  min-width: 460px;
+}
+.archive-history :is(td, th),
+.award-table :is(td, th) {
+  border-bottom: 1px solid var(--line);
+  padding: 12px 15px;
+}
+.archive-history th,
+.award-table th {
+  background: var(--inset);
+  padding-block: 9px;
+  position: sticky;
+  top: 0;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.archive-history :is(th, td):first-child {
+  white-space: nowrap;
+  width: 1%;
+}
+.archive-history tbody tr:hover,
+.award-table tbody tr:hover {
+  background: var(--inset);
+}
+.award-table {
+  border-top: 1px solid var(--copy);
+}
+.award-table :is(td, th) {
+  padding-inline: clamp(14px, 2cqw, 24px);
+  white-space: nowrap;
+}
+.award-table .missing {
+  background: color-mix(in srgb, var(--gold) 16%, transparent);
+}
+.award-table a,
+.archive-history a {
+  font-weight: 600;
+}
+.award-filters .ant-select {
+  width: 142px;
+}
+.award-filters .ant-select:nth-child(3) {
+  width: 224px;
+}
+.award-count {
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+.award-count b {
+  font: 700 28px var(--display);
+  margin-inline: 10px 4px;
+  vertical-align: middle;
+}
+.award-view {
+  padding-block: 10px;
+  justify-content: space-between;
+}
+@container (max-width: 900px) {
+  .archive-filters,
+  .award-filters {
+    gap: 10px;
+  }
+  .archive-filters > .ant-input-affix-wrapper {
+    max-width: none;
+  }
+  .archive-filters .ant-select,
+  .award-filters .ant-select {
+    flex: 1 1 120px;
+  }
+  .award-count {
+    margin-inline-start: 0;
+  }
+}
+@media (max-width: 920px) {
+  .archive-split {
+    display: block;
+  }
+  .archive-split > .archive-info {
+    display: none;
+  }
+  .archive-list {
+    border: 0;
+    max-height: none;
+  }
+  .archive-row.is-selected {
+    box-shadow: none;
+    background: transparent;
+  }
+}
+@container (max-width: 600px) {
+  .archive-filters .archive-tabs,
+  .archive-filters > .ant-input-affix-wrapper,
+  .award-filters .ant-select:nth-child(3) {
+    flex: 1 1 100%;
+  }
+  .archive-tabs > * {
+    flex: 1;
+    padding-inline: 8px;
+  }
+  .archive-filters .ant-select {
+    flex-basis: 94px;
+  }
+  .archive-filters .ant-checkbox-wrapper {
+    font-size: 13px;
+  }
+  .archive-row button small {
+    max-width: 14ch;
+  }
+  .award-count b {
+    font-size: 24px;
+    margin-inline: 4px;
+  }
+}

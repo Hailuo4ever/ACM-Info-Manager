@@ -12,3 +12,4 @@ services
 test-results
 playwright-report
 *.log
+preview

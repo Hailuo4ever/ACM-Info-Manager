@@ -1,7 +1,7 @@
 import { lazy, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Form, Input, Result } from 'antd'
-import { UserOutlined, LockOutlined, ArrowRightOutlined, TeamOutlined } from '@ant-design/icons'
+import { UserOutlined, LockOutlined, ArrowRightOutlined } from '@ant-design/icons'
 import type { User } from '@club/shared'
 import { api, client } from './api'
 import { Brand, ThemeButton } from './appearance'
@@ -29,20 +29,26 @@ function Login() {
   return (
     <main className="login">
       <div className="login-stage">
-        <header className="masthead">
-          <Brand />
-          <ThemeButton />
-        </header>
         <div className="login-grid frame">
           <div className="flight-art" aria-hidden="true" />
           <section className="entry">
+            <header className="masthead">
+              <Brand label="" />
+              <ThemeButton />
+            </header>
             <Form size="large" layout="vertical" requiredMark={false} onFinish={login}>
               <h1>管理员登录</h1>
-              <Form.Item label="账号" name="login" rules={required}>
-                <Input prefix={<UserOutlined />} autoComplete="username" placeholder="管理员账号" />
+              <Form.Item name="login" rules={required}>
+                <Input
+                  aria-label="账号"
+                  prefix={<UserOutlined />}
+                  autoComplete="username"
+                  placeholder="管理员账号"
+                />
               </Form.Item>
-              <Form.Item label="密码" name="password" rules={required}>
+              <Form.Item name="password" rules={required}>
                 <Input.Password
+                  aria-label="密码"
                   prefix={<LockOutlined />}
                   autoComplete="current-password"
                   placeholder="输入密码"
@@ -57,10 +63,7 @@ function Login() {
                 登录 <ArrowRightOutlined />
               </Button>
             </Form>
-            <div className="login-note">
-              <TeamOutlined />
-              参赛者请通过比赛专属链接提交材料
-            </div>
+            <div className="login-note">参赛者请通过比赛专属链接提交材料</div>
           </section>
         </div>
       </div>

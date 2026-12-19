@@ -2,6 +2,7 @@ import { defineConfig } from '@playwright/test'
 
 export default defineConfig({
   testDir: 'tests',
+  outputDir: 'preview/e2e',
   timeout: 60000,
   workers: 1,
   use: {

@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { Button, Form, Input, Modal, message } from 'antd'
+import { Button, Form, Input, Modal, Tabs, message } from 'antd'
 import {
   CloudServerOutlined,
   DeleteOutlined,
   KeyOutlined,
   PlusOutlined,
-  UserOutlined,
+  SettingOutlined,
+  CheckOutlined,
 } from '@ant-design/icons'
 import type { SettingsData, User } from '@club/shared'
 import { api, client, report } from './api'
@@ -21,14 +22,11 @@ const passwordRules = [...required, { min: 8, max: 128, message: '密码长度�
 function MyAccount({ user }: { user: User }) {
   return (
     <section className="my-account" aria-label="当前账号">
-      <UserOutlined />
-      <div>
-        <strong>{user.login}</strong>
-        <small>{user.root ? '主管理员' : '管理员'}</small>
-      </div>
+      <span className="account-role">{user.root ? '主管理员' : '管理员'}</span>
+      <strong>{user.login}</strong>
       <Editor
         title="修改密码"
-        button={{ icon: <KeyOutlined aria-hidden /> }}
+        button={{ type: 'text', icon: <KeyOutlined aria-hidden /> }}
         width={420}
         submit="修改并重新登录"
         onSave={async ({ current, password }) => {
@@ -91,22 +89,6 @@ function InvoiceSettings({ school, tax }: InvoiceFields) {
         if (draft && !stale && !save.isPending) save.mutate(draft)
       }}
     >
-      <div className="settings-heading">
-        <h2>发票核对</h2>
-        {draft && (
-          <Button type="text" disabled={save.isPending} onClick={() => setDraft(undefined)}>
-            {stale ? '载入最新值' : '撤销'}
-          </Button>
-        )}
-        <Button
-          htmlType="submit"
-          type="primary"
-          disabled={!draft || stale || save.isPending}
-          aria-busy={save.isPending}
-        >
-          {save.isPending ? '保存中' : '保存'}
-        </Button>
-      </div>
       <div className="invoice-fields">
         <label>
           学校抬头
@@ -130,13 +112,29 @@ function InvoiceSettings({ school, tax }: InvoiceFields) {
           />
         </label>
       </div>
-      {stale && !save.isPending ? (
-        <p role="alert" className="danger">
-          其他管理员已更新核对信息，请载入最新值后再编辑。
-        </p>
-      ) : (
-        <small>留空的项目不参与发票核对。</small>
-      )}
+      <div className="invoice-save">
+        {stale && !save.isPending ? (
+          <p role="alert" className="danger">
+            其他管理员已更新核对信息，请载入最新值后再编辑。
+          </p>
+        ) : (
+          <small>留空的项目不参与发票核对。</small>
+        )}
+        {draft && (
+          <Button type="text" disabled={save.isPending} onClick={() => setDraft(undefined)}>
+            {stale ? '载入最新值' : '撤销'}
+          </Button>
+        )}
+        <Button
+          htmlType="submit"
+          type="primary"
+          icon={<CheckOutlined aria-hidden />}
+          disabled={!draft || stale || save.isPending}
+          loading={save.isPending}
+        >
+          保存设置
+        </Button>
+      </div>
     </form>
   )
 }
@@ -255,19 +253,25 @@ export function Settings({ user }: { user: User }) {
 }
 function SettingsPanel({ user, backup, accounts, school, tax }: SettingsData & { user: User }) {
   return (
-    <div className={user.root ? 'settings' : 'settings personal-settings'}>
+    <div className="settings">
       <header className="settings-title">
-        <h1>系统设置</h1>
-        <div className="settings-sliders" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </div>
+        <h1>
+          <SettingOutlined /> 系统设置
+        </h1>
+        <MyAccount user={user} />
       </header>
-      <MyAccount user={user} />
-      <InvoiceSettings school={school} tax={tax} />
-      {user.root && <Accounts accounts={accounts} />}
-      {user.root && <Storage />}
+      <Tabs
+        className="settings-tabs"
+        items={[
+          { key: 'invoice', label: '发票核对', children: <InvoiceSettings school={school} tax={tax} /> },
+          ...(user.root
+            ? [
+                { key: 'accounts', label: '管理员账号', children: <Accounts accounts={accounts} /> },
+                { key: 'storage', label: '存储管理', children: <Storage /> },
+              ]
+            : []),
+        ]}
+      />
       <section className="backup-status">
         <CloudServerOutlined />
         <strong>自动备份</strong>

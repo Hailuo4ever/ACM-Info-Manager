@@ -564,6 +564,13 @@ export type LineupData = {
 }
 export type TeamDirectory = { teams: (Team & { count: number })[]; people: RosterPerson[] }
 export type ReceiptSummary = { id: string; team: string | null; submitter: string; created: string }
+export type PendingMaterial = Pick<Item, 'id' | 'contest' | 'type' | 'created' | 'cents' | 'category'> &
+  Pick<Snapshot, 'team' | 'submitter' | 'owner'>
+export type SearchIndex = {
+  contests: Pick<Contest, 'id' | 'name' | 'start'>[]
+  teams: Pick<Team, 'id' | 'name' | 'people'>[]
+  people: Pick<Person, 'id' | 'name' | 'number' | 'kind'>[]
+}
 export type ReviewRow = Pick<
   Item,
   | 'id'
@@ -609,8 +616,22 @@ export type FinanceRow = Pick<
 }
 export type FinanceData = { registrations: Pick<Registration, 'id' | 'name'>[]; items: FinanceRow[] }
 export type Participation = {
-  registrations: { id: string; team: string | null; contest: string; contestName: string }[]
-  awards: { id: string; contestName: string; team: string | null; category: string }[]
+  registrations: {
+    id: string
+    team: string | null
+    contest: string
+    contestName: string
+    start: string
+    pending: boolean
+  }[]
+  awards: {
+    id: string
+    contestName: string
+    team: string | null
+    category: string
+    registration: string
+    date: string
+  }[]
 }
 export type SettingsData = {
   school: string

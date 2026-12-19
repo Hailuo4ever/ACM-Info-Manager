@@ -1,13 +1,14 @@
-import { useId, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { AutoComplete, Button, Checkbox, Form, Input, Segmented, Select, Space, Typography } from 'antd'
 import {
   ArrowRightOutlined,
-  CalendarOutlined,
-  CheckOutlined,
+  BarChartOutlined,
+  EditOutlined,
+  QrcodeOutlined,
+  RightOutlined,
   PlusOutlined,
   SearchOutlined,
-  LinkOutlined,
 } from '@ant-design/icons'
 import {
   defaultPrizes,
@@ -24,6 +25,7 @@ import { AdminData, Editor } from './admin-ui'
 import { DateInput, Field, options, State } from './ui'
 import { post } from './api'
 import { ContestTags, ManageTags, TagField } from './ContestTags'
+import './contests.css'
 
 export function ContestForm({
   item,
@@ -38,7 +40,11 @@ export function ContestForm({
   return (
     <Editor
       title={item ? '编辑比赛' : '新建比赛'}
-      button={item ? {} : { type: 'primary', icon: <PlusOutlined aria-hidden /> }}
+      button={
+        item
+          ? { icon: <EditOutlined aria-hidden /> }
+          : { type: 'primary', icon: <PlusOutlined aria-hidden /> }
+      }
       width={680}
       initial={
         item ? { ...item, tagIds: item.tags.map((t) => t.id) } : { prizes: defaultPrizes, solo: false }
@@ -114,41 +120,40 @@ export function Overview({
     ['awards', counts.awardsDone, counts.registrations, c.solo ? '人' : '队'],
   ]
   return (
-    <div className="overview">
+    <div className="contest-progress">
       {stats.map(([kind, done, count, unit]) => {
         const pending = counts.pending[kind]
         const path = `/contests/${c.id}?tab=${kind}`
         return (
           <section key={kind}>
             <div>
-              <Link to={path} className="overview-title">
-                {titles[kind]}
+              <Link to={path} title={titles[kind]}>
+                {kind === 'expenses' ? '报销' : '证书'}
+                {'　'}
+                <b>
+                  {done} / {count}
+                </b>{' '}
+                {unit}已处理
               </Link>
-              <State value={state(c[kind])} />
-            </div>
-            <div
-              className="meter"
-              role="progressbar"
-              aria-label={titles[kind]}
-              aria-valuenow={count ? Math.round((done / count) * 100) : 0}
-            >
-              <i style={{ transform: `scaleX(${count ? done / count : 0})` }} />
-            </div>
-            <div>
-              <span>
-                {done} / {count} {unit}已处理
-              </span>
               {pending ? (
                 <Link
-                  className="pending-link"
+                  className="contest-pending"
                   to={`${path}&status=待核对`}
                   aria-label={`${c.name} · ${titles[kind]}待核对 ${pending}`}
                 >
                   待核对 {pending} <ArrowRightOutlined aria-hidden />
                 </Link>
               ) : (
-                <span>待核对 0</span>
+                <span className="muted">待核对 0</span>
               )}
+            </div>
+            <div
+              className="contest-meter"
+              role="progressbar"
+              aria-label={titles[kind]}
+              aria-valuenow={count ? Math.round((done / count) * 100) : 0}
+            >
+              <i style={{ transform: `scaleX(${count ? done / count : 0})` }} />
             </div>
           </section>
         )
@@ -157,31 +162,20 @@ export function Overview({
   )
 }
 
-function Balloon({ color, tilt }: { color: string; tilt: number }) {
-  const dots = useId()
+export function Deadlines({ c }: { c: Pick<ContestSummary, Kind> }) {
   return (
-    <svg
-      className="stat-balloon"
-      viewBox="0 0 104 146"
-      preserveAspectRatio="xMaxYMax meet"
-      fill="none"
-      aria-hidden="true"
-    >
-      <defs>
-        <pattern id={dots} width="4" height="4" patternUnits="userSpaceOnUse">
-          <circle cx="1" cy="1" r="0.95" fill="var(--ink)" />
-        </pattern>
-      </defs>
-      <g transform={`rotate(${tilt} 52 52)`}>
-        <path d="M52 99c-24 22 23 34-6 68" stroke="var(--copy)" strokeWidth="1.8" />
-        <g fill={color} stroke="var(--ink)" strokeWidth="2.2">
-          <path d="m51 90-5 11q6 3 12 0l-5-11Z" strokeLinejoin="round" />
-          <ellipse cx="52" cy="50" rx="40" ry="44" />
-        </g>
-        <path d="M78 18a39 43 0 0 1-51 65C68 83 85 54 78 18" fill={`url(#${dots})`} />
-        <path fill="var(--paper)" d="M22 42q3-18 18-25l7 3q-13 6-16 24Z" />
-      </g>
-    </svg>
+    <div className="contest-deadlines">
+      {types.map((kind) => {
+        const gate = c[kind]
+        const deadline = gate.deadline.slice(0, 16).replace('T', ' ').replaceAll('-', '.')
+        return (
+          <span key={kind}>
+            {kind === 'expenses' ? '报销' : '证书'}
+            {state(gate) === '已截止' ? '已截止' : deadline ? '至 ' + deadline : '收集中'}
+          </span>
+        )
+      })}
+    </div>
   )
 }
 
@@ -218,163 +212,156 @@ function Meetings({ contests }: { contests: ContestSummary[] }) {
       (a, b) =>
         Number(status(b) === '收集中') - Number(status(a) === '收集中') || b.start.localeCompare(a.start),
     )
-  if (!contests.length)
-    return (
-      <>
-        <div className="heading">
-          <h1>比赛管理</h1>
-          <Space wrap>
-            <ManageTags />
-            <ContestForm organizers={organizers} />
-          </Space>
-        </div>
+  const [params, setParams] = useSearchParams()
+  const selected = list.find((c) => c.id === params.get('selected')) ?? list[0]
+  return (
+    <section className="contest-index">
+      <div className="heading">
+        <h1>比赛管理</h1>
+        <Space wrap>
+          <ManageTags onDelete={(id) => setTags(activeTags.filter((t) => t !== id))} />
+          <Button icon={<BarChartOutlined aria-hidden />} onClick={() => navigate('/contests/statistics')}>
+            获奖统计
+          </Button>
+          <ContestForm organizers={organizers} />
+        </Space>
+      </div>
+      {!contests.length ? (
         <div className="welcome">
           <div className="flight-art" aria-hidden="true" />
           <h2>还没有比赛</h2>
           <p>新建比赛并添加参赛者后，即可收集报销材料和获奖证书。</p>
         </div>
-      </>
-    )
-  const pending = (type: Kind) => contests.reduce((n, c) => n + c.counts.pending[type], 0)
-  const stats = [
-    {
-      label: '收集中的比赛',
-      count: contests.filter((c) => status(c) === '收集中').length,
-      unit: '场',
-      color: 'var(--balloon-blue)',
-      tilt: -13,
-    },
-    {
-      label: '报销待核对',
-      count: pending('expenses'),
-      unit: '组',
-      color: 'var(--gold)',
-      tilt: 5,
-    },
-    {
-      label: '证书待核对',
-      count: pending('awards'),
-      unit: '份',
-      color: 'var(--red)',
-      tilt: 15,
-    },
-  ]
-  return (
-    <>
-      <header className="contest-summary">
-        <div className="heading">
-          <h1>比赛管理</h1>
-          <Space wrap>
-            <ManageTags onDelete={(id) => setTags(activeTags.filter((t) => t !== id))} />
-            <Button onClick={() => navigate('/contests/statistics')}>获奖统计</Button>
-            <ContestForm organizers={organizers} />
-          </Space>
-        </div>
-        <dl className="totals">
-          {stats.map(({ label, count, unit, color, tilt }) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd>
-                <span>
-                  {count}
-                  <small>{unit}</small>
-                </span>
-                <Balloon color={color} tilt={tilt} />
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </header>
-      <div className="contest-filters">
-        <Segmented
-          aria-label="收集状态"
-          value={filter}
-          options={['全部', '收集中', '已截止']}
-          onChange={choose}
-        />
-        <Input
-          allowClear
-          prefix={<SearchOutlined />}
-          aria-label="搜索比赛名称或编号"
-          placeholder="搜索比赛名称或编号"
-          value={query}
-          onChange={(e) => search(e.target.value)}
-        />
-        <Select
-          aria-label="比赛年份"
-          placeholder="全部年份"
-          allowClear
-          options={options(
-            [...new Set(contests.map((c) => c.start.slice(0, 4)).filter(Boolean))].sort().reverse(),
-          )}
-          onChange={setYear}
-        />
-        <Select
-          aria-label="按比赛分组筛选"
-          placeholder="全部分组"
-          mode="multiple"
-          showSearch
-          optionFilterProp="label"
-          maxTagCount="responsive"
-          allowClear
-          value={activeTags}
-          options={tags.map((t) => ({ value: t.id, label: t.name }))}
-          onChange={setTags}
-        />
-      </div>
-      {!list.length && <p className="no-matches">没有符合条件的比赛</p>}
-      {list.map((c) => {
-        const { counts } = c
-        const url = `/contests/${c.id}`
-        return (
-          <article key={c.id} className="meeting">
-            <div className="event-info">
-              <h2>
-                <Link to={url}>{c.name}</Link>
-              </h2>
-              <ContestTags tags={c.tags} toggle={toggleTag} selected={activeTags} />
-              {(c.start || c.location) && (
-                <span>
-                  <CalendarOutlined /> {[c.start, c.location].filter(Boolean).join(' · ')}
-                </span>
+      ) : (
+        <>
+          <div className="contest-filters">
+            <Segmented
+              aria-label="收集状态"
+              value={filter}
+              options={['全部', '收集中', '已截止']}
+              onChange={choose}
+            />
+            <Input
+              allowClear
+              prefix={<SearchOutlined />}
+              aria-label="搜索比赛名称或编号"
+              placeholder="搜索比赛名称或编号"
+              value={query}
+              onChange={(e) => search(e.target.value)}
+            />
+            <Select
+              aria-label="比赛年份"
+              placeholder="全部年份"
+              allowClear
+              options={options(
+                [...new Set(contests.map((c) => c.start.slice(0, 4)).filter(Boolean))].sort().reverse(),
               )}
-              <small>
-                <span>{c.solo ? '个人赛' : `${counts.registrations} 支队伍`}</span>
-                <span>
-                  {counts.members} {c.solo ? '名参赛人' : '名队员'}
-                </span>
-                <span>{counts.teachers} 位老师</span>
-              </small>
-            </div>
-            <Overview c={c} counts={counts} />
-            <div className="event-actions">
-              <div>
-                <span>已核定</span>
-                <b>{yuan(counts.approved)}</b>
+              onChange={setYear}
+            />
+            <Select
+              aria-label="按比赛分组筛选"
+              placeholder="全部分组"
+              mode="multiple"
+              showSearch
+              optionFilterProp="label"
+              maxTagCount="responsive"
+              allowClear
+              value={activeTags}
+              options={tags.map((t) => ({ value: t.id, label: t.name }))}
+              onChange={setTags}
+            />
+          </div>
+          {selected ? (
+            <div className="contest-split">
+              <div className="contest-choices" role="group" aria-label="选择比赛">
+                {list.map((c) => (
+                  <button
+                    type="button"
+                    key={c.id}
+                    className="meeting"
+                    aria-pressed={c.id === selected.id}
+                    onClick={() => setParams({ selected: c.id }, { replace: true, preventScrollReset: true })}
+                  >
+                    <span>
+                      <strong>{c.name}</strong>
+                      <small>
+                        {c.start && (
+                          <time dateTime={c.start} title={c.start}>
+                            {c.start.replaceAll('-', '.')}
+                          </time>
+                        )}
+                        <span>报销待核对 {c.counts.pending.expenses}</span>
+                        <span>证书 {c.counts.pending.awards}</span>
+                      </small>
+                    </span>
+                    <RightOutlined aria-hidden />
+                  </button>
+                ))}
               </div>
-              <div>
-                <Typography.Text
-                  copyable={{
-                    text: `${location.origin}/s/${c.slug}`,
-                    icon: [
-                      <span key="copy">
-                        <LinkOutlined /> 收集链接
-                      </span>,
-                      <span key="copied">
-                        <CheckOutlined /> 已复制
-                      </span>,
-                    ],
-                    tooltips: ['复制收集链接', '已复制'],
-                  }}
-                />
-                <Link to={url}>
-                  进入比赛 <ArrowRightOutlined />
-                </Link>
-              </div>
+              <ContestPreview c={selected} activeTags={activeTags} toggleTag={toggleTag} />
             </div>
-          </article>
-        )
-      })}
-    </>
+          ) : (
+            <p className="no-matches">没有符合条件的比赛</p>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+function ContestPreview({
+  c,
+  activeTags,
+  toggleTag,
+}: {
+  c: ContestSummary
+  activeTags: string[]
+  toggleTag: (id: string) => void
+}) {
+  const navigate = useNavigate()
+  const { counts } = c
+  const url = `/contests/${c.id}`
+  return (
+    <article className="contest-preview" aria-live="polite">
+      <header>
+        <h2>
+          <Link to={url}>{c.name}</Link>
+        </h2>
+        <State value={status(c)} />
+      </header>
+      <div className="contest-participants">
+        <div>
+          <b>{c.solo ? '个人赛' : '团体赛'}</b>
+          {!c.solo && <span>{counts.registrations} 支队伍</span>}
+          <span>
+            {counts.members} {c.solo ? '名参赛人' : '名队员'}
+          </span>
+          <span>{counts.teachers} 位老师</span>
+          {c.location && <span>{c.location}</span>}
+        </div>
+        <Link to={url + '?tab=registrations'}>
+          参赛名单 <ArrowRightOutlined />
+        </Link>
+      </div>
+      <ContestTags tags={c.tags} toggle={toggleTag} selected={activeTags} />
+      <Overview c={c} counts={counts} />
+      <footer>
+        <div>
+          <strong>已核定金额　{yuan(counts.approved)}</strong>
+          <Deadlines c={c} />
+        </div>
+        <Space wrap>
+          <Typography.Text
+            copyable={{ text: `${location.origin}/s/${c.slug}`, tooltips: ['复制收集链接', '已复制'] }}
+          />
+          <Button icon={<QrcodeOutlined aria-hidden />} onClick={() => navigate(url + '?tab=link')}>
+            收集入口
+          </Button>
+          <Button type="primary" icon={<ArrowRightOutlined aria-hidden />} onClick={() => navigate(url)}>
+            进入比赛
+          </Button>
+        </Space>
+      </footer>
+    </article>
   )
 }

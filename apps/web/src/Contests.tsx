@@ -16,9 +16,10 @@ import {
   Popconfirm,
 } from 'antd'
 import {
-  CalendarOutlined,
+  BarChartOutlined,
+  FileExcelOutlined,
+  FileZipOutlined,
   DeleteOutlined,
-  EnvironmentOutlined,
   DownloadOutlined,
   PaperClipOutlined,
 } from '@ant-design/icons'
@@ -41,12 +42,12 @@ import { FilePreview } from './FilePreview'
 import { Lineup } from './Lineup'
 import { ContestTags } from './ContestTags'
 import { size } from './Storage'
-import { AdminData, Heading } from './admin-ui'
+import { AdminData } from './admin-ui'
 import { useViewTransition, ViewReady } from './ViewTransition'
 import { DateInput, Field, named, options, State } from './ui'
 import { ReviewList } from './Review'
 import { receiptLink } from './Collection'
-import { ContestForm, Overview, status } from './ContestIndex'
+import { ContestForm, Deadlines, Overview, status } from './ContestIndex'
 const endpoint = (c: Contest) => `admin/contests/${c.id}`
 const link = (c: Contest) => `${location.origin}/s/${c.slug}`
 function CollectionSettings({ c, list }: { c: Contest; list: ReceiptSummary[] }) {
@@ -171,8 +172,13 @@ function Exports({ c, registrations, items }: { c: Contest } & FinanceData) {
   const navigate = useNavigate()
   const [registration, choose] = useState<string>(),
     [category, filter] = useState<string>()
-  const url = (key: string, format = 'zip') =>
-    `/api/${endpoint(c)}/exports/${key}?${new URLSearchParams({ format, registration: registration ? String(registration) : '', category: key === 'expenses' ? category || '' : '' })}`
+  const [grouping, setGrouping] = useState('费用类别')
+  const url = (key: string, format = 'zip') => {
+    const params = new URLSearchParams({ format })
+    if (registration && key !== 'roster') params.set('registration', registration)
+    if (category && key === 'expenses') params.set('category', category)
+    return `/api/${endpoint(c)}/exports/${key}?${params}`
+  }
   const list = items.filter(
     (v) =>
       v.type === 'expenses' &&
@@ -180,50 +186,104 @@ function Exports({ c, registrations, items }: { c: Contest } & FinanceData) {
       (!registration || registration === v.registration) &&
       (!category || v.category === category),
   )
+  const groups = expenseSummary(list, c.solo)
+  const rows = groups.find((group) => group.title === grouping)!.rows.sort((a, b) => b.cents - a.cents)
+  const max = rows[0]?.cents || 1
   return (
-    <div className="stack">
-      <Card title="已核定报销">
-        <Space wrap>
+    <div className="contest-exports">
+      <section>
+        <header>
+          <h3>已核定报销</h3>
           <Select
+            aria-label={c.solo ? '按参赛人筛选' : '按队伍筛选'}
             placeholder={c.solo ? '全部参赛人' : '全部队伍'}
             allowClear
+            showSearch
+            optionFilterProp="label"
             options={named(registrations)}
             onChange={choose}
           />
-          <Select placeholder="全部类别" allowClear options={options(c.categories)} onChange={filter} />
-          <Button href={url('expenses', 'xlsx')}>报销汇总 Excel</Button>
-          <Button type="primary" href={url('expenses')}>
-            打包财务原件
-          </Button>
-        </Space>
-        <h2>{yuan(total(list))}</h2>
-        {list.length ? (
-          <div className="expense-groups">
-            {expenseSummary(list, c.solo).map(({ title, rows }) => (
-              <Card size="small" key={title} title={'按' + title}>
-                {rows.map((group) => (
-                  <div className="row" key={group.id}>
-                    <span>{group.label}</span>
-                    <b>{yuan(group.cents)}</b>
-                  </div>
-                ))}
-              </Card>
+          <Select
+            aria-label="按费用类别筛选"
+            placeholder="全部类别"
+            allowClear
+            options={options(c.categories)}
+            onChange={filter}
+          />
+        </header>
+        <div className="finance-total">
+          <h2>{yuan(total(list))}</h2>
+          <Select
+            size="small"
+            variant="borderless"
+            aria-label="汇总方式"
+            value={grouping}
+            onChange={setGrouping}
+            options={groups.map(({ title }) => ({ value: title, label: '按' + title }))}
+          />
+        </div>
+        {rows.length ? (
+          <ul className="finance-bars">
+            {rows.map(({ id, label, cents, count }) => (
+              <li key={id} title={`${label} · ${count} 组`}>
+                <span>{label}</span>
+                <div aria-hidden>
+                  <i style={{ width: (cents / max) * 100 + '%' }} />
+                </div>
+                <b>{yuan(cents)}</b>
+              </li>
             ))}
-          </div>
+          </ul>
         ) : (
           <span className="muted">当前范围内没有已确认的报销材料</span>
         )}
-      </Card>
-      <Card title="获奖与名单">
-        <Space wrap>
-          <Button type="primary" onClick={() => navigate(`/contests/statistics?contest=${c.id}`)}>
+      </section>
+      <section className="contest-downloads">
+        <h3>汇总表和原件</h3>
+        {registration && <small>报销与证书仅导出所选{c.solo ? '参赛人' : '队伍'}的材料。</small>}
+        {types.map((kind) => {
+          const title = kind === 'expenses' ? '报销汇总' : '获奖台账'
+          return (
+            <div key={kind}>
+              <strong>
+                <FileExcelOutlined aria-hidden /> {title}
+              </strong>
+              <Button
+                size="small"
+                href={url(kind, 'xlsx')}
+                icon={<DownloadOutlined aria-hidden />}
+                aria-label={title + ' Excel'}
+              >
+                Excel
+              </Button>
+              <Button size="small" href={url(kind)} icon={<FileZipOutlined aria-hidden />}>
+                {kind === 'expenses' ? '打包财务原件' : '打包证书原件'}
+              </Button>
+            </div>
+          )
+        })}
+        <div>
+          <strong>
+            <FileExcelOutlined aria-hidden /> 全场参赛名单
+          </strong>
+          <Button
+            size="small"
+            href={url('roster', 'xlsx')}
+            icon={<DownloadOutlined aria-hidden />}
+            aria-label="全场参赛名单 Excel"
+          >
+            Excel
+          </Button>
+          <Button
+            size="small"
+            type="primary"
+            icon={<BarChartOutlined aria-hidden />}
+            onClick={() => navigate(`/contests/statistics?contest=${c.id}`)}
+          >
             获奖统计
           </Button>
-          <Button href={url('awards', 'xlsx')}>获奖台账</Button>
-          <Button href={url('awards')}>打包证书原件</Button>
-          <Button href={url('roster')}>全场参赛名单</Button>
-        </Space>
-      </Card>
+        </div>
+      </section>
     </div>
   )
 }
@@ -354,9 +414,15 @@ function DeleteContest({ c }: { c: Contest }) {
   }
   return (
     <>
-      <Button aria-label="删除比赛" danger loading={busy && !preview && { delay: 200 }} onClick={showPreview}>
-        删除比赛
-      </Button>
+      <Button
+        aria-label="删除比赛"
+        title="删除比赛"
+        type="text"
+        icon={<DeleteOutlined />}
+        danger
+        loading={busy && !preview && { delay: 200 }}
+        onClick={showPreview}
+      />
       <Modal
         title={`删除比赛「${c.name}」？`}
         open={!!preview}
@@ -409,14 +475,30 @@ function ContestTabs({ contest: c, counts, documents, organizers, canDelete }: C
   const base = `contests/${c.id}`
   return (
     <>
-      <div className="contest-path">
-        <Link to="/contests">‹ 比赛管理</Link>
-        <State value={status(c)} />
-      </div>
-      <Heading title={c.name}>
-        <ContestForm item={c} organizers={organizers} registered={!!counts.registrations} />
-        {canDelete && <DeleteContest c={c} />}
-      </Heading>
+      <header className="heading contest-heading">
+        <div>
+          <h1>{c.name}</h1>
+          <div className="contest-meta">
+            {c.start && (
+              <span>
+                {c.start.replaceAll('-', '.')}
+                {c.end && ' 至 ' + c.end.replaceAll('-', '.')}
+              </span>
+            )}
+            {c.location && <span>{c.location}</span>}
+            <span>{c.solo ? '个人赛' : '团体赛'}</span>
+            <span>
+              {!c.solo && `${counts.registrations} 支队伍　`}
+              {counts.members} 名{c.solo ? '参赛人' : '队员'}　{counts.teachers} 位老师
+            </span>
+          </div>
+        </div>
+        <Space wrap>
+          <State value={status(c)} />
+          <ContestForm item={c} organizers={organizers} registered={!!counts.registrations} />
+          {canDelete && <DeleteContest c={c} />}
+        </Space>
+      </header>
       <Tabs
         destroyOnHidden
         className={backwards ? 'contest-tabs backwards' : 'contest-tabs'}
@@ -430,27 +512,12 @@ function ContestTabs({ contest: c, counts, documents, organizers, canDelete }: C
               <section className="contest-info">
                 <div className="contest-facts">
                   <span>比赛编号　{c.id}</span>
-                  {c.start && (
-                    <span>
-                      <CalendarOutlined aria-hidden />
-                      {c.start}
-                      {c.end && ` 至 ${c.end}`}
-                    </span>
-                  )}
-                  {c.location && (
-                    <span>
-                      <EnvironmentOutlined aria-hidden />
-                      {c.location}
-                    </span>
-                  )}
                   {c.level && <span>{c.level}</span>}
                   <ContestTags tags={c.tags} />
                   {c.organizer && <span>主办单位　{c.organizer}</span>}
-                  <span>
-                    {c.solo
-                      ? `个人赛 · ${counts.members} 名参赛人`
-                      : `团体赛 · ${counts.registrations} 支队伍 · ${counts.members} 名队员`}
-                  </span>
+                  <Link to={`/contests/${c.id}?tab=link`}>
+                    <Deadlines c={c} />
+                  </Link>
                 </div>
                 <Overview c={c} counts={counts} />
                 <div className="contest-amount">

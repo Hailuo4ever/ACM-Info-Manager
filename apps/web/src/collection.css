@@ -9,40 +9,90 @@
 .public-page .frame > .ant-card + .ant-card {
   border-top: 1px solid var(--copy);
 }
+.public-page .masthead {
+  margin-bottom: 14px;
+}
+.public-page .brand {
+  font-size: 24px;
+}
+.public-page .brand-title {
+  flex-direction: row;
+  align-items: center;
+}
+.public-page .brand-title span {
+  font-size: 14px;
+  letter-spacing: 0;
+}
 .public-page .entry-heading {
-  padding: var(--space) 26% var(--space) var(--space);
-  position: relative;
-  overflow: hidden;
+  padding: var(--space) 28% var(--space) var(--space);
+  background: var(--ink) url('/review-papers.svg') right center / min(29%, 160px) auto no-repeat;
+  color: var(--paper);
   border-bottom: 1px solid var(--copy);
 }
-.entry-heading:after {
-  content: '';
-  position: absolute;
-  inset: 0 0 0 auto;
-  width: 24%;
-  background:
-    linear-gradient(-24deg, transparent 0 37%, var(--red) 37% 58%, transparent 58%),
-    radial-gradient(circle at 36% 50%, var(--copy) 0 30%, transparent 30.5%),
-    radial-gradient(circle at 78% 24%, var(--gold) 0 9%, transparent 9.6%),
-    repeating-linear-gradient(
-      116deg,
-      transparent 0 74%,
-      var(--copy) 74% 76%,
-      transparent 76% 78%,
-      var(--copy) 78% 80%,
-      transparent 80% 100%
-    );
-}
 .entry-heading h1 {
-  font-size: clamp(23px, 4vw, 33px);
-  margin: 4px 0 10px;
+  font-size: clamp(21px, 4vw, 29px);
+  margin: 8px 0 0;
 }
-.entry-heading > div,
-.entry-heading > a {
+.entry-heading > div {
+  font: 650 13px/1.4 var(--display);
+  letter-spacing: 0.04em;
+}
+.receipt-heading {
+  padding: var(--space);
   color: var(--muted);
+  border-bottom: 1px dashed var(--line);
+  font-size: 13px;
+}
+.receipt-heading > a {
+  float: right;
+  font-weight: 600;
+  color: var(--copy);
+}
+.receipt-heading h1,
+.entry-title {
+  font-size: 23px;
+  color: var(--copy);
+  margin-bottom: 10px;
+}
+.public-page .entry-title {
+  padding-right: 78px;
 }
 .public-page .ant-card-body {
+  position: relative;
   padding: var(--space);
+}
+.public-page .submission-heading {
+  margin: 10px 0;
+  min-height: 0;
+  justify-content: flex-end;
+}
+.public-page .submission-heading .ant-btn-text {
+  position: absolute;
+  right: var(--space);
+  top: calc(var(--space) - 5px);
+  padding-inline: 4px;
+  height: 36px;
+}
+.public-page .frame:has(.receipt-heading) .submission-heading .ant-btn-text {
+  position: static;
+  margin-right: auto;
+}
+.public-page .submit-bar {
+  grid-template-columns: 1fr;
+}
+.supplement-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.claim-amount {
+  grid-column: 1/-1;
+}
+.identity-hint {
+  color: var(--muted);
+  margin: 18px 0 0;
+  font-size: 13px;
 }
 .identity > .ant-form-item:only-child {
   grid-column: 1 / -1;
@@ -65,7 +115,7 @@
   background: var(--panel);
   color: var(--copy);
   text-align: left;
-  padding: 16px;
+  padding: 17px 14px;
   width: 100%;
   cursor: pointer;
   font: 650 17px/1.45 var(--display);
@@ -87,13 +137,18 @@
   transform: translateY(-2px);
 }
 .collect-option .anticon:first-child {
-  padding: 13px;
   font-size: 23px;
-  background: var(--red);
-  color: var(--ink);
 }
-.collect-option:last-child .anticon:first-child {
+.collect-option.collecting:first-of-type {
   background: var(--gold);
+  color: var(--ink);
+  border-color: var(--ink);
+}
+.collect-option.collecting:first-of-type small {
+  color: inherit;
+}
+.collect-option.collecting:first-of-type:enabled:hover {
+  background: #ffcb5f;
 }
 .collect-option .anticon:last-child {
   font-size: 21px;
@@ -107,7 +162,8 @@
 }
 .submitter {
   display: block;
-  font-size: 14px;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--muted);
 }
 .entry-note {
@@ -266,7 +322,8 @@
   border-left: 3px solid var(--copy);
 }
 .upload-check:has(.danger) {
-  border-color: var(--accent);
+  background: color-mix(in srgb, var(--gold) 14%, var(--panel));
+  border-color: var(--gold);
 }
 .upload-check .ant-btn {
   justify-self: start;
@@ -341,11 +398,44 @@
     width: 93%;
     margin: 22px auto;
   }
-  .public-page .entry-heading {
-    padding-right: 23%;
+  .public-page .brand {
+    font-size: 21px;
   }
-  .entry-heading:after {
-    width: 21%;
+  .public-page .tool-button {
+    min-width: 36px;
+    padding: 6px;
+    height: 36px;
+  }
+  .public-page .entry-heading {
+    min-height: 108px;
+    display: grid;
+    align-content: center;
+  }
+  .public-page .identity .ant-form-item {
+    margin-bottom: 16px;
+  }
+  .public-page .materials section,
+  .public-page .certificate-picker section {
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+  }
+  .public-page .material-header {
+    margin: 0;
+  }
+  .public-page .material-header:has(+ .drop ~ .material) span:not([role='alert']) {
+    color: var(--success);
+  }
+  .public-page .drop {
+    margin-top: 8px;
+    background: var(--tint);
+    font-size: 13px;
+    padding: 8px;
+  }
+  .public-page .materials {
+    gap: 9px;
+  }
+  .public-page .materials .drop:has(~ .material) small {
+    display: none;
   }
   .identity,
   .materials,
@@ -357,11 +447,10 @@
   }
   .collect-option {
     gap: 10px;
-    padding: 12px;
+    padding: 15px 12px;
     font-size: 15px;
   }
   .collect-option .anticon:first-child {
-    padding: 10px;
     font-size: 20px;
   }
   .submission-heading {

@@ -30,3 +30,6 @@ data_backups/
 npm-debug.log*
 .DS_Store
 Thumbs.db
+
+# Local UI previews
+/preview/

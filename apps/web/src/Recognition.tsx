@@ -336,7 +336,7 @@ export function Recognition({ job, writable, deleted }: { job: Job; writable: bo
   return (
     <Card
       size="small"
-      title={job.status === '已识别' ? null : <State value={job.status} />}
+      title={job.status === '已识别' ? '发票识别' : <State value={job.status} />}
       extra={
         writable && (
           <Space>

@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import Excel from 'exceljs'
 import {
   directoryFields,
@@ -67,6 +67,33 @@ export function directoryRoutes(app: App, s: Store) {
     check(person.kind === kindOf(path(req).directory))
     const teacher = person.kind === 'teachers'
     const contestName = sql<string>`${contests.data} ->> 'name'`
+    const start = sql<string>`coalesce(${contests.data} ->> 'start','')`
+    const certificates = db
+      .select({
+        id: items.id,
+        contestName,
+        status: items.status,
+        registration: sql<string>`${items.data} ->> 'registration'`,
+        team: sql<string | null>`${items.data} ->> '$.snapshot.team'`,
+        category: sql<string>`coalesce(nullif(${items.data} ->> '$.award.level',''), ${items.data} ->> 'category')`,
+        date: sql<string>`coalesce(${items.data} ->> '$.award.date', ${items.data} ->> 'date', '')`,
+      })
+      .from(items)
+      .innerJoin(contests, eq(items.contest, contests.id))
+      .where(
+        and(
+          eq(items.type, 'awards'),
+          inArray(items.status, ['已确认', '待核对']),
+          teacher
+            ? sql`${items.data} ->> 'teacher' = ${person.id}`
+            : sql`(${items.data} ->> 'owner' = ${person.id} OR
+           (${items.data} ->> 'owner' IS NULL AND ${items.data} ->> 'teacher' IS NULL AND
+            EXISTS (SELECT 1 FROM json_each(${items.data}, '$.snapshot.people') WHERE value = ${person.id})))`,
+        ),
+      )
+      .orderBy(desc(sql`${items}.rowid`))
+      .all()
+    const pending = new Set(certificates.filter((c) => c.status === '待核对').map((c) => c.registration))
     return {
       registrations: db
         .select({
@@ -74,6 +101,7 @@ export function directoryRoutes(app: App, s: Store) {
           team: registrations.name,
           contest: registrations.contest,
           contestName,
+          start,
         })
         .from(registrations)
         .innerJoin(contests, eq(registrations.contest, contests.id))
@@ -82,29 +110,10 @@ export function directoryRoutes(app: App, s: Store) {
             ? sql`EXISTS (SELECT 1 FROM ${coaches} WHERE ${coaches.registration} = ${registrations.id} AND ${coaches.teacher} = ${person.id})`
             : sql`${registrations.member} = ${person.id} OR EXISTS (SELECT 1 FROM ${roster} WHERE ${roster.registration} = ${registrations.id} AND ${roster.member} = ${person.id})`,
         )
-        .all(),
-      awards: db
-        .select({
-          id: items.id,
-          contestName,
-          team: sql<string | null>`${items.data} ->> '$.snapshot.team'`,
-          category: sql<string>`${items.data} ->> 'category'`,
-        })
-        .from(items)
-        .innerJoin(contests, eq(items.contest, contests.id))
-        .where(
-          and(
-            eq(items.type, 'awards'),
-            eq(items.status, '已确认'),
-            teacher
-              ? sql`${items.data} ->> 'teacher' = ${person.id}`
-              : sql`(${items.data} ->> 'owner' = ${person.id} OR
-             (${items.data} ->> 'owner' IS NULL AND ${items.data} ->> 'teacher' IS NULL AND
-              EXISTS (SELECT 1 FROM json_each(${items.data}, '$.snapshot.people') WHERE value = ${person.id})))`,
-          ),
-        )
-        .orderBy(desc(sql`${items}.rowid`))
-        .all(),
+        .orderBy(desc(start))
+        .all()
+        .map((r) => ({ ...r, pending: pending.has(r.id) })),
+      awards: certificates.flatMap(({ status, ...award }) => (status === '已确认' ? [award] : [])),
     }
   })
   app.post(root + '/save', async (req) => {
