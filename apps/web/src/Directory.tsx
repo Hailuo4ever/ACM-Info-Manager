@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Button, Checkbox, Descriptions, Drawer, Input, Empty, Modal, Select, Space, Upload } from 'antd'
+import { Button, Descriptions, Drawer, Input, Empty, Modal, Select, Space, Upload } from 'antd'
 import {
   DownloadOutlined,
   EditOutlined,
@@ -265,7 +265,6 @@ function DirectoryList({ kind, list }: { kind: Directory; list: Person[] }) {
   const name = teacher ? '指导老师' : '社员'
   const statuses = teacher ? ['启用', '停用'] : ['现役', '退役']
   const [query, setQuery] = useState('')
-  const [missing, incomplete] = useState(false)
   const [status, setStatus] = useState<string>()
   const [college, choose] = useState<string>()
   const rows = list.filter(
@@ -275,8 +274,7 @@ function DirectoryList({ kind, list }: { kind: Directory; list: Person[] }) {
       [p.name, p.number, p.college, p.className]
         .join(' ')
         .toLowerCase()
-        .includes(query.trim().toLowerCase()) &&
-      (!missing || cols.some((c) => !p[c.key])),
+        .includes(query.trim().toLowerCase()),
   )
   const {
     selected: person,
@@ -285,7 +283,6 @@ function DirectoryList({ kind, list }: { kind: Directory; list: Person[] }) {
     close,
   } = useArchiveSelection(rows, () => {
     setQuery('')
-    incomplete(false)
     setStatus(undefined)
     choose(undefined)
   })
@@ -361,9 +358,6 @@ function DirectoryList({ kind, list }: { kind: Directory; list: Person[] }) {
           onChange={setStatus}
           options={options(statuses)}
         />
-        <Checkbox checked={missing} onChange={(e) => incomplete(e.target.checked)}>
-          资料不全
-        </Checkbox>
       </div>
       {!person ? (
         <Empty description={list.length ? '没有符合条件的档案' : `暂无${name}档案`} />

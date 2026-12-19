@@ -334,9 +334,6 @@ article.archive-row {
   .archive-filters .ant-select {
     flex-basis: 94px;
   }
-  .archive-filters .ant-checkbox-wrapper {
-    font-size: 13px;
-  }
   .archive-row button small {
     max-width: 14ch;
   }
